@@ -1,0 +1,18 @@
+---
+/**
+ * Starlight `MarkdownContent` override.
+ *
+ * Renders the Environments bar above the page content when the page declares
+ * `envVars` in its frontmatter (works in plain .md files, no imports needed),
+ * then renders lucode-starlight's own MarkdownContent unchanged.
+ */
+import LucodeMarkdownContent from 'lucode-starlight/components/overrides/MarkdownContent.astro';
+import EnvBar from './EnvBar.astro';
+import type { EnvVar } from '../content.config';
+
+const { entry } = Astro.locals.starlightRoute;
+const envVars = ((entry.data as { envVars?: EnvVar[] }).envVars ?? []) as EnvVar[];
+---
+
+{envVars.length > 0 && <EnvBar vars={envVars} />}
+<LucodeMarkdownContent><slot /></LucodeMarkdownContent>

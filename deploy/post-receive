@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# =============================================================================
+# post-receive — build & deploy the docs site when `main` is pushed.
+#
+# Works as:
+#   * a Gitea repository hook (Settings -> Git Hooks -> post-receive), or
+#   * a plain hook in a bare repo on a VPS:  <repo>.git/hooks/post-receive
+#
+# Behaviour
+#   * Reads "<oldrev> <newrev> <refname>" lines from stdin.
+#   * Deploys ONLY for refs/heads/main. Pushes to dev / feature branches / tags
+#     are acknowledged and ignored.
+#   * Branch deletions (newrev = 000…0) are ignored.
+#   * Clones the exact pushed commit ($newrev) into a fresh build directory,
+#     installs dependencies strictly from the committed lockfile, runs the
+#     production build, then syncs dist/ into the Caddy web root with
+#     `rsync -a --delete --delay-updates` (new files are moved into place at
+#     the end of the transfer, so visitors never see a half-copied site).
+#   * Idempotent: re-pushing / re-running for the same commit rebuilds the same
+#     output and leaves the web root identical. A lock prevents two deploys
+#     from running at once.
+#   * A failed build never touches the live site.
+#
+# Note: a post-receive hook cannot reject a push — the commit is already
+# stored when this runs. A failure here shows up as "remote: ..." output in
+# the pusher's terminal and in $LOG_FILE; the live site keeps the last good
+# build.
+# =============================================================================
+set -Eeuo pipefail
+
+# ---------------------------------------------------------------------------
+# Configuration — adjust for your server.
+# Every value can also be overridden from the environment of the hook process.
+# ---------------------------------------------------------------------------
+
+# Branch that triggers a deploy.
+DEPLOY_BRANCH="${DEPLOY_BRANCH:-main}"
+
+# Scratch area for builds. Must be writable by the user that runs the hook
+# (the `git` user for Gitea, or your SSH deploy user for a bare repo).
+BUILD_DIR="${BUILD_DIR:-/var/lib/docs-build}"
+
+# Caddy's web root. Must be writable by the hook user and readable by Caddy.
+WEB_ROOT="${WEB_ROOT:-/srv/docs}"
+
+# Public URL of the site (used by Astro for canonical URLs / sitemap).
+export SITE_URL="${SITE_URL:-https://docs.example.com}"
+
+# Log file (appended). Falls back to the build dir if not writable.
+LOG_FILE="${LOG_FILE:-$BUILD_DIR/deploy.log}"
+
+# Node / Bun PATH.
+# Git hooks run with a minimal, non-login environment: nvm, fnm, volta, bun's
+# ~/.bun/bin etc. are usually NOT on PATH. Add the directory that contains
+# `node`/`npm` (and `bun` if you use it). Examples:
+#   /usr/local/bin                        (NodeSource / official tarball)
+#   /home/git/.nvm/versions/node/v22.x/bin (nvm for the git user)
+#   /home/git/.bun/bin                     (bun)
+export PATH="/usr/local/bin:/usr/bin:/bin:${HOME:-/nonexistent}/.bun/bin:${PATH:-}"
+
+# Permissions applied to deployed files so Caddy (user `caddy`) can read them.
+RSYNC_CHMOD="${RSYNC_CHMOD:-D755,F644}"
+
+# ---------------------------------------------------------------------------
+# Internals — normally no need to edit below this line.
+# ---------------------------------------------------------------------------
+
+log() { printf '[docs-deploy] %s\n' "$*"; }
+
+# The hook runs inside the bare repository (cwd = repo, GIT_DIR usually set).
+REPO_DIR="$(cd "${GIT_DIR:-.}" && pwd -P)"
+
+# Collect the commit to deploy. If several updates for main arrive in one push
+# (unusual), the last one wins.
+target_rev=""
+while read -r _oldrev newrev refname; do
+  if [[ "$refname" != "refs/heads/$DEPLOY_BRANCH" ]]; then
+    log "Ignoring push to $refname (only refs/heads/$DEPLOY_BRANCH deploys)."
+    continue
+  fi
+  if [[ "$newrev" =~ ^0+$ ]]; then
+    log "Branch $DEPLOY_BRANCH was deleted — nothing to deploy."
+    continue
+  fi
+  target_rev="$newrev"
+done
+
+[[ -z "$target_rev" ]] && exit 0
+
+# Git exports these to hooks; they would redirect the clone/build below to the
+# bare repo. Clear them so every git command acts on the build checkout.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY \
+      GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE
+
+mkdir -p "$BUILD_DIR"
+if ! touch "$LOG_FILE" 2>/dev/null; then LOG_FILE=/dev/null; fi
+
+# Everything from here on goes to the pusher's terminal AND the log file.
+exec > >(tee -a "$LOG_FILE") 2>&1
+
+phase="build"
+trap 'rc=$?; if [[ $phase == build ]]; then log "DEPLOY FAILED (exit $rc) — live site NOT changed. Log: $LOG_FILE"; else log "DEPLOY FAILED during sync (exit $rc) — re-run the deploy. Log: $LOG_FILE"; fi' ERR
+
+# One deploy at a time. A second push waits for the first to finish.
+exec 9>"$BUILD_DIR/.deploy.lock"
+flock 9
+
+started=$(date +%s)
+short_rev="${target_rev:0:12}"
+log "=== $(date -Is) deploying $DEPLOY_BRANCH @ $short_rev from $REPO_DIR ==="
+
+for cmd in git rsync flock; do
+  command -v "$cmd" >/dev/null || { log "ERROR: '$cmd' not found in PATH ($PATH)"; exit 1; }
+done
+
+WORKTREE="$BUILD_DIR/worktree"
+
+# 1) Fresh checkout of the exact commit. A local clone hardlinks objects, so it
+#    is fast, and it keeps history so Starlight's "Last updated" dates work.
+rm -rf "$WORKTREE"
+git clone --quiet --no-checkout "$REPO_DIR" "$WORKTREE"
+git -C "$WORKTREE" -c advice.detachedHead=false checkout --quiet --force "$target_rev"
+log "Checked out $(git -C "$WORKTREE" log -1 --format='%h %s (%an)')"
+
+cd "$WORKTREE"
+
+# 2) Clean, lockfile-exact install. Picks the tool matching the committed lockfile.
+if [[ -f bun.lock || -f bun.lockb ]]; then
+  command -v bun >/dev/null || { log "ERROR: bun.lock present but 'bun' not in PATH"; exit 1; }
+  log "Installing dependencies: bun install --frozen-lockfile"
+  bun install --frozen-lockfile
+  build_cmd=(bun run build)
+elif [[ -f pnpm-lock.yaml ]]; then
+  command -v pnpm >/dev/null || { log "ERROR: pnpm-lock.yaml present but 'pnpm' not in PATH"; exit 1; }
+  log "Installing dependencies: pnpm install --frozen-lockfile"
+  pnpm install --frozen-lockfile
+  build_cmd=(pnpm run build)
+elif [[ -f package-lock.json ]]; then
+  command -v npm >/dev/null || { log "ERROR: package-lock.json present but 'npm' not in PATH"; exit 1; }
+  log "Installing dependencies: npm ci (node $(node -v))"
+  npm ci --no-audit --no-fund --cache "$BUILD_DIR/.npm-cache"
+  build_cmd=(npm run build)
+else
+  log "ERROR: no lockfile committed — refusing a non-deterministic build."
+  exit 1
+fi
+
+# 3) Production build.
+log "Building: ${build_cmd[*]}"
+NODE_ENV=production "${build_cmd[@]}"
+
+# 4) Sanity check before touching the live site.
+if [[ ! -f dist/index.html ]]; then
+  log "ERROR: dist/index.html missing after build — live site left untouched."
+  exit 1
+fi
+
+# 5) Publish. Trailing slashes matter: copy the CONTENTS of dist/ into WEB_ROOT.
+#    --delete removes files that no longer exist in the build;
+#    --delay-updates swaps updated files in at the very end.
+phase="sync"
+mkdir -p "$WEB_ROOT"
+log "Syncing dist/ -> $WEB_ROOT"
+rsync -a --delete --delay-updates --chmod="$RSYNC_CHMOD" dist/ "$WEB_ROOT/"
+
+# Record what is live (handy for audits and rollbacks).
+printf '%s\n' "$target_rev" > "$BUILD_DIR/DEPLOYED_REV"
+
+log "=== deployed $short_rev in $(( $(date +%s) - started ))s ==="

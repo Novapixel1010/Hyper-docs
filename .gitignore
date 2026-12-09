@@ -1,6 +1,5 @@
 # build output
 dist/
-coverage/
 
 # generated types
 .astro/
@@ -15,12 +14,14 @@ yarn-error.log*
 pnpm-debug.log*
 bun-debug.log*
 
-# environment variables
+# environment variables (all variants, but keep an example file if you add one)
 .env
-.env.production
+.env*
+!.env.example
 
-# macOS-specific files
+# OS / editor
 .DS_Store
+Thumbs.db
+.idea/
 
-# scripts
-scripts/
+# NOTE: lockfiles (package-lock.json / bun.lock) are intentionally tracked.

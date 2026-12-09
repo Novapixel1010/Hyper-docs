@@ -1,0 +1,186 @@
+---
+/**
+ * The Environments bar: one input per `envVars` entry, plus "Reset to defaults".
+ * Rendered automatically by MarkdownContent.astro; authors never import it.
+ */
+import type { EnvVar } from '../content.config';
+
+interface Props {
+  vars: EnvVar[];
+}
+
+const { vars } = Astro.props;
+---
+
+<section class="env-bar" data-env-bar aria-labelledby="env-bar-title">
+  <div class="env-bar__header">
+    <div>
+      <h2 id="env-bar-title" class="env-bar__title">Environments</h2>
+      <p class="env-bar__hint">
+        Enter your own values to update the code blocks on this page. Values are saved in this
+        browser and reused on other pages.
+      </p>
+    </div>
+    <button type="button" class="env-bar__reset" data-env-reset>Reset to defaults</button>
+  </div>
+
+  <div class="env-bar__grid">
+    {
+      vars.map((v) => (
+        <div class="env-field">
+          <label for={`env-input-${v.key}`} class="env-field__label">
+            {v.label}
+          </label>
+          <input
+            id={`env-input-${v.key}`}
+            class="env-field__input"
+            type="text"
+            value={v.default}
+            placeholder={v.placeholder ?? v.default}
+            data-env-key={v.key}
+            data-env-default={v.default}
+            data-env-label={v.label}
+            aria-describedby={`env-token-${v.key}`}
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+          <code id={`env-token-${v.key}`} class="env-field__token">
+            <span class="sr-only">Replaces </span>
+            {`{{${v.key}}}`}
+          </code>
+        </div>
+      ))
+    }
+  </div>
+  <p class="sr-only" aria-live="polite" data-env-status></p>
+</section>
+
+<script>
+  import { initEnvBar } from '../lib/env-vars/client';
+
+  document.querySelectorAll<HTMLElement>('[data-env-bar]').forEach(initEnvBar);
+</script>
+
+<style>
+  .env-bar {
+    --env-gap: calc(var(--spacing, 0.25rem) * 4);
+    margin-block: 0 2rem;
+    padding: var(--env-gap);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) + 4px);
+    background: var(--code-background, var(--background));
+    color: var(--foreground);
+  }
+
+  .env-bar__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: var(--env-gap);
+  }
+
+  .env-bar__header > div {
+    flex: 1 1 18rem;
+  }
+
+  .env-bar__title {
+    margin: 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    color: var(--foreground);
+  }
+
+  .env-bar__hint {
+    margin: 0.25rem 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+  }
+
+  .env-bar__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+    gap: 0.75rem var(--env-gap);
+  }
+
+  .env-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    min-width: 0;
+  }
+
+  .env-field__label {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1rem;
+  }
+
+  .env-field__input {
+    height: 2.25rem;
+    width: 100%;
+    padding: 0 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--__sl-font-mono, ui-monospace, monospace);
+    font-size: 0.8125rem;
+    transition:
+      border-color 0.15s,
+      box-shadow 0.15s;
+  }
+
+  .env-field__input::placeholder {
+    color: var(--muted-foreground);
+  }
+
+  .env-field__input:focus-visible {
+    outline: none;
+    border-color: var(--ring, var(--foreground));
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, var(--foreground)) 35%, transparent);
+  }
+
+  .env-field__token {
+    align-self: flex-start;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+    background: none;
+    padding: 0;
+  }
+
+  .env-bar__reset {
+    display: inline-flex;
+    align-items: center;
+    height: 2rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+
+  .env-bar__reset:hover {
+    background: var(--secondary, var(--gray-6));
+  }
+
+  /* Highlight for tokens tokenised in the browser (inline code, plain <pre>, code titles). */
+  :global(.sl-markdown-content :is(code, .title) .env-token[data-env-active]) {
+    background: color-mix(in oklab, var(--sl-color-blue, #3b82f6) 16%, transparent);
+    box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--sl-color-blue, #3b82f6) 55%, transparent);
+    border-radius: 0.2em;
+  }
+
+  .env-bar__reset:focus-visible {
+    outline: 2px solid var(--ring, var(--foreground));
+    outline-offset: 2px;
+  }
+</style>
