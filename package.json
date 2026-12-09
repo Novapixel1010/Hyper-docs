@@ -14,7 +14,7 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.43.2",
+    "@astrojs/starlight": "^0.42.11",
     "astro": "^7.4.14",
     "lucode-starlight": "^1.0.0",
     "sharp": "^0.35.6"
