@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import lucode from 'lucode-starlight';
+import { pluginEnvVars } from './src/lib/env-vars/expressive-code-plugin.mjs';
 
 // Set SITE_URL at build time (e.g. in the post-receive hook) to get correct
 // canonical URLs and sitemap entries. Falls back to a placeholder.
@@ -16,8 +17,20 @@ export default defineConfig({
       description: 'Project documentation, built with Astro Starlight and the Lucode theme.',
       favicon: '/favicon.svg',
       lastUpdated: true,
+      // Environments feature: wraps {{KEY}} tokens in code blocks at build time.
+      // lucode-starlight merges this with its own Expressive Code settings.
+      expressiveCode: {
+        plugins: [pluginEnvVars()],
+      },
+      // Adds the Environments bar above pages that declare `envVars`.
+      // It wraps lucode's own MarkdownContent, so the theme styling is kept.
+      components: {
+        MarkdownContent: './src/components/MarkdownContent.astro',
+      },
       plugins: [
         lucode({
+          // We intentionally override MarkdownContent (see above).
+          warnOverrides: false,
           navLinks: [
             { label: 'Docs', link: '/guides/getting-started/' },
             { label: 'Operations', link: '/operations/deployment-and-auditing/' },
@@ -27,7 +40,11 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Start Here',
-          items: [{ label: 'Getting Started', link: '/guides/getting-started/' }],
+          items: [
+            { label: 'Getting Started', link: '/guides/getting-started/' },
+            { label: 'Using Environment Variables', link: '/guides/using-environment-variables/' },
+            { label: 'Example: Docker Compose', link: '/guides/docker-compose-example/' },
+          ],
         },
         {
           label: 'Operations',

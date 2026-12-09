@@ -17,10 +17,14 @@ theme.
 ├── package.json / package-lock.json  # npm; lockfile is committed for deterministic builds
 ├── public/                       # copied verbatim into dist/ (favicon, robots.txt, ...)
 ├── src/
-│   ├── content.config.ts         # docs collection with Lucode's schema extension
+│   ├── components/               # MarkdownContent override + Environments bar
+│   ├── lib/env-vars/             # Environments: Expressive Code plugin, client script, token syntax
+│   ├── content.config.ts         # docs collection: Lucode schema extension + envVars
 │   └── content/docs/
 │       ├── index.mdx             # landing page (splash)
 │       ├── guides/getting-started.mdx
+│       ├── guides/using-environment-variables.md   # Environments authoring guide
+│       ├── guides/docker-compose-example.md        # Environments example (plain .md)
 │       └── operations/deployment-and-auditing.mdx   # mirrors the ops guide below
 └── deploy/
     ├── post-receive              # server-side Git hook: build + deploy on push to main
@@ -50,6 +54,56 @@ npm run preview     # serve dist/ locally to check the production build
 > **Using Bun instead?** Run `bun install`, commit `bun.lock`, and delete `package-lock.json`. The
 > hook and `manual-deploy.sh` detect the lockfile and run `bun install --frozen-lockfile` /
 > `bun run build` (make sure `bun` is on the hook's `PATH`).
+
+## Environments: reader-specific values in code blocks
+
+Any Markdown page, including a plain `.md` file, can show an **Environments** bar where readers
+enter their own values (username, directories, domain, ports, ...). Every `{{KEY}}` token in
+that page's code blocks updates live, and the Copy button copies the substituted text. Values
+are saved in `localStorage` (`docs_env_<KEY>`), so they carry over to any page that uses the
+same key.
+
+Enable it with frontmatter:
+
+````md
+---
+title: Install the agent
+envVars:
+  - key: USERNAME
+    label: System username
+    default: ubuntu
+    placeholder: e.g. deploy   # optional
+  - key: DATA_DIR
+    label: Stacks directory
+    default: /opt/stacks
+---
+
+```bash
+sudo chown -R {{USERNAME}}: {{DATA_DIR}}
+```
+````
+
+- **Shared names:** reuse `USERNAME`, `DATA_DIR`, `DOMAIN`, `PUID`, `PGID`, `TZ` (also `PORT`,
+  `SERVER`) so readers type each value only once across the site.
+- **Syntax:** `{{KEY}}` or `__KEY__`, where KEY is `UPPER_SNAKE_CASE`. Only keys declared in the
+  page's `envVars` are replaced. Lowercase or dotted templates (`{{.Name}}`, `{{ .Values.x }}`)
+  are never touched.
+- **Escaping:** `\{{KEY}}` renders and copies as a literal `{{KEY}}`.
+- Pages without `envVars` are unchanged: no bar and no script.
+
+Full authoring guide: `src/content/docs/guides/using-environment-variables.md`. Live example:
+`src/content/docs/guides/docker-compose-example.md`.
+
+Implementation:
+
+| File | Role |
+| --- | --- |
+| `src/content.config.ts` | `envVars` frontmatter schema, validated at build time |
+| `src/lib/env-vars/expressive-code-plugin.mjs` | Build time: wraps tokens in `<span class="env-token">`, handles escapes, stores the Copy button's template in `data-env-template` |
+| `src/components/MarkdownContent.astro` | Starlight override that wraps lucode's `MarkdownContent` and adds the bar |
+| `src/components/EnvBar.astro` | The inputs, Reset button and styles (light and dark) |
+| `src/lib/env-vars/client.ts` | Browser: storage, live substitution, rewriting the Copy button's `data-code` |
+| `src/lib/env-vars/tokens.mjs` | Token and escape syntax shared by the build and the browser |
 
 ## How deployment works
 
