@@ -23,14 +23,22 @@
 #   --web-root DIR   Target directory. Default: /srv/docs (or $WEB_ROOT).
 #   --dry-run        Build, then show what rsync WOULD change; publish nothing.
 #
-# Environment overrides: WEB_ROOT, BUILD_DIR, SITE_URL, RSYNC_CHMOD, SSH_OPTS.
+# Environment overrides: WEB_ROOT, BUILD_DIR, SITE_URL, RSYNC_CHMOD, SSH_OPTS,
+#   FNM_PATH (default: ~/.local/share/fnm).
+#
+# Node.js comes from fnm (not apt/brew). The build uses the version pinned in
+# the repo's .node-version, installing it with fnm if it is missing. Set up fnm
+# once on the machine that builds (your workstation for `remote`, the VPS for
+# `local`):
+#   curl -fsSL https://fnm.vercel.app/install | bash
+#   fnm install 26 && fnm default 26
 #
 # Remote mode needs: SSH access as a user that can write to the web root on
 # the server, and rsync installed on BOTH machines.
 # =============================================================================
 set -Eeuo pipefail
 
-usage() { sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '3,37p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 log()   { printf '[manual-deploy] %s\n' "$*"; }
 die()   { log "ERROR: $*"; exit 1; }
 
@@ -69,6 +77,16 @@ SSH_OPTS="${SSH_OPTS:-}"
 
 for cmd in git rsync; do command -v "$cmd" >/dev/null || die "'$cmd' not found in PATH"; done
 
+# Load fnm explicitly; don't rely on whatever `node` happens to be on PATH.
+FNM_PATH="${FNM_PATH:-$HOME/.local/share/fnm}"
+export FNM_DIR="${FNM_DIR:-$FNM_PATH}"
+[[ -d "$FNM_PATH" ]] && export PATH="$FNM_PATH:$PATH"
+command -v fnm >/dev/null \
+  || die "fnm not found in $FNM_PATH or PATH. Install: curl -fsSL https://fnm.vercel.app/install | bash && fnm install 26 && fnm default 26"
+set +u # fnm's generated shell code is not written for `set -u`
+eval "$(fnm env --use-on-cd --shell bash)"
+set -u
+
 # Default source: the repository containing this script.
 if [[ -z "$SOURCE" ]]; then
   SOURCE="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)" \
@@ -101,6 +119,10 @@ git -C "$WORK/src" -c advice.detachedHead=false checkout --quiet --force "$REV"
 log "Building $(git -C "$WORK/src" log -1 --format='%h %s (%an, %ad)' --date=short)"
 
 cd "$WORK/src"
+[[ -f .node-version ]] || die ".node-version missing in ${REV:0:12} — refusing to guess the Node version"
+log "Activating Node $(<.node-version) from .node-version with fnm"
+fnm use --install-if-missing
+log "Using node $(node -v), npm $(npm -v) ($(command -v node))"
 if [[ -f bun.lock || -f bun.lockb ]]; then
   bun install --frozen-lockfile && bun run build
 elif [[ -f pnpm-lock.yaml ]]; then

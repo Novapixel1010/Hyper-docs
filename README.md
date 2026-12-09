@@ -14,6 +14,7 @@ theme.
 ```text
 .
 ├── astro.config.mjs              # Starlight + lucode-starlight configuration, sidebar
+├── .node-version                # Node version for fnm (26), used locally and by the hook
 ├── package.json / package-lock.json  # npm; lockfile is committed for deterministic builds
 ├── public/                       # copied verbatim into dist/ (favicon, robots.txt, ...)
 ├── src/
@@ -34,9 +35,26 @@ theme.
 
 ## Local development
 
-Requirements: **Node.js ≥ 22.23** (Astro 7's minimum; see `.nvmrc`) and npm.
+### Node.js via fnm
+
+Node.js is managed with [fnm](https://github.com/Schniz/fnm) rather than apt, Homebrew or other
+system packages. Astro requires Node `>=22.23.4`. This project targets **Node 26**, pinned in
+[`.node-version`](.node-version), and the server builds with the same version.
 
 ```bash
+curl -fsSL https://fnm.vercel.app/install | bash   # then open a new terminal
+fnm install 26 && fnm default 26
+```
+
+The installer adds `eval "$(fnm env)"` to your shell rc file. Change it to
+`eval "$(fnm env --use-on-cd)"` and fnm switches to the pinned version whenever you `cd` into the
+repo. Otherwise, run `fnm use` in the repo yourself.
+
+### Develop and build
+
+```bash
+fnm use             # activates the version in .node-version (Node 26)
+node -v             # v26.x
 npm ci              # install exactly what package-lock.json pins
 npm run dev         # dev server with hot reload at http://localhost:4321
 npm run build       # production build into dist/ (the same command the server runs)
@@ -53,7 +71,7 @@ npm run preview     # serve dist/ locally to check the production build
 
 > **Using Bun instead?** Run `bun install`, commit `bun.lock`, and delete `package-lock.json`. The
 > hook and `manual-deploy.sh` detect the lockfile and run `bun install --frozen-lockfile` /
-> `bun run build` (make sure `bun` is on the hook's `PATH`).
+> `bun run build` (Node still comes from fnm, and `bun` must be on the hook's `PATH`).
 
 ## Environments: reader-specific values in code blocks
 
@@ -203,34 +221,55 @@ sudo chmod 755 /srv/docs        # Caddy only needs read access
 ```
 
 - `/var/lib/docs-build` is scratch space: the checkout, `node_modules`, npm cache, log and
-  lock file. You can delete it at any time.
+  lock file. Node itself lives in the hook user's fnm directory, not here. You can delete it at any time.
 - `/srv/docs` is the only directory Caddy serves. Files are synced with mode `755`/`644`, so the
   `caddy` user can read them without owning them.
 
-### 2. Install Node.js, rsync and git
+### 2. Install the tools and Node.js (via fnm)
 
-The site needs **Node.js ≥ 22.23** (Astro's requirement).
+Node.js is managed with [fnm](https://github.com/Schniz/fnm) for the user that runs the hook. It
+is **not** installed from apt or any other system package manager. Astro requires Node
+`>=22.23.4`, and this project targets **Node 26**, pinned in `.node-version`.
+
+System tools first (`curl` and `unzip` are needed by the fnm installer):
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y rsync git util-linux     # util-linux provides flock
-# Node.js 22 LTS from NodeSource (or use the official tarball in /usr/local):
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt-get install -y nodejs
+sudo apt-get install -y rsync git util-linux curl unzip     # util-linux provides flock
 ```
 
-### 3. Check what the hook user can see on its `PATH`
-
-Hooks run with a minimal, non-login environment, so `nvm`, `fnm`, `volta` and `~/.bun/bin` are
-usually **not** on `PATH`. Test with the same environment the hook gets:
+Then install fnm and Node 26 **as the hook user**. That is `git` for Gitea, or your deploy user
+(for example `deploy`) for a bare repo:
 
 ```bash
-sudo -u git env -i HOME=/home/git PATH=/usr/local/bin:/usr/bin:/bin \
-  bash -c 'command -v git node npm rsync flock && node -v'
+sudo -u git -H bash -c 'curl -fsSL https://fnm.vercel.app/install | bash'
+sudo -u git -H bash -c 'export PATH="$HOME/.local/share/fnm:$PATH"; fnm install 26 && fnm default 26'
 ```
 
-If anything is missing, add its directory to the `export PATH=...` line near the top of
-`deploy/post-receive`.
+This puts fnm in `~/.local/share/fnm` for that user. The installer also edits that user's shell
+rc file, but hooks never read it. Instead, `deploy/post-receive` loads fnm explicitly
+(`FNM_PATH`, then `eval "$(fnm env --use-on-cd)"`) and runs `fnm use` in the checkout, so the
+version in `.node-version` builds the site.
+
+To move to a newer Node, change `.node-version` in a commit. The hook runs `fnm use
+--install-if-missing`, so the server fetches the new version from nodejs.org on the next deploy.
+
+### 3. Check the hook user's environment
+
+Hooks run with a minimal, non-login environment, so nothing in `~/.bashrc` or `~/.zshrc` is
+loaded. Test with the same environment the hook gets:
+
+```bash
+sudo -u git env -i HOME=/home/git PATH=/usr/local/bin:/usr/bin:/bin bash -c '
+  export PATH="$HOME/.local/share/fnm:$PATH"
+  eval "$(fnm env --use-on-cd --shell bash)"
+  command -v git rsync flock fnm && fnm list && node -v'
+```
+
+You should see the tool paths, Node 26 in `fnm list`, and `v26.x`. If `fnm` is not found, check
+that the user's `HOME` is correct. Gitea's systemd unit usually sets `HOME=/home/git`. If it
+isn't, set `FNM_PATH` near the top of `deploy/post-receive` to the absolute path, for example
+`/home/git/.local/share/fnm`.
 
 ### 4. Configure Caddy
 
@@ -283,8 +322,8 @@ Pick **one** of the options below.
    sudo tail -f /var/lib/docs-build/deploy.log
    ```
 
-Gitea in Docker: hooks run *inside* the Gitea container. That container must contain `node`,
-`npm`, `rsync` and `flock`, and `/srv/docs` and `/var/lib/docs-build` must be bind-mounted into
+Gitea in Docker: hooks run *inside* the Gitea container. That container must contain fnm with
+Node 26 (for its `git` user), `rsync` and `flock`, and `/srv/docs` and `/var/lib/docs-build` must be bind-mounted into
 it. A native (systemd) Gitea install avoids this.
 
 ### Option B: Bare Git repository on a VPS (over SSH)
@@ -294,6 +333,10 @@ On the **server**:
 ```bash
 # a dedicated deploy user that owns the repo, the build dir and the web root
 sudo adduser --disabled-password --gecos "" deploy
+
+# Node.js for that user via fnm (see "Install the tools and Node.js")
+sudo -u deploy -H bash -c 'curl -fsSL https://fnm.vercel.app/install | bash'
+sudo -u deploy -H bash -c 'export PATH="$HOME/.local/share/fnm:$PATH"; fnm install 26 && fnm default 26'
 sudo mkdir -p /var/lib/docs-build /srv/docs
 sudo chown deploy:deploy /var/lib/docs-build /srv/docs
 
@@ -350,12 +393,16 @@ deploy/manual-deploy.sh remote deploy@your-vps --ref origin/main --dry-run   # p
 ```
 
 Useful options: `--web-root DIR`, `--dry-run`, and the environment variables `SITE_URL`,
-`SSH_OPTS="-p 2222"` and `BUILD_DIR`.
+`SSH_OPTS="-p 2222"`, `BUILD_DIR` and `FNM_PATH`. Like the hook, the script loads fnm and runs
+`fnm use` with the repo's `.node-version`. In `remote` mode the build runs on your workstation,
+so fnm with Node 26 must be installed there.
 
 **Fully by hand**, if you prefer not to use the script:
 
 ```bash
 git clone --branch main <repo-url> /tmp/docs-build && cd /tmp/docs-build
+export PATH="$HOME/.local/share/fnm:$PATH" && eval "$(fnm env --use-on-cd)"
+fnm use && node -v                      # v26.x, from .node-version
 npm ci && npm run build
 test -f dist/index.html && rsync -a --delete --chmod=D755,F644 dist/ /srv/docs/
 ```

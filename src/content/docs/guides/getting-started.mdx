@@ -11,7 +11,14 @@ MDX file in `src/content/docs/`.
 
 ## Prerequisites
 
-- Node.js **22.23 or newer** (see `.nvmrc`)
+- [fnm](https://github.com/Schniz/fnm) with **Node.js 26**. Astro requires Node `>=22.23.4`,
+  and this project pins Node 26 in `.node-version`. Don't install Node from apt or Homebrew.
+
+  ```bash
+  curl -fsSL https://fnm.vercel.app/install | bash   # then open a new terminal
+  fnm install 26 && fnm default 26
+  ```
+
 - npm (included with Node.js)
 - Git, with access to the docs repository
 
@@ -27,9 +34,11 @@ MDX file in `src/content/docs/`.
    git switch dev
    ```
 
-2. Install dependencies exactly as pinned in the lockfile:
+2. Activate the pinned Node version, then install dependencies exactly as pinned in the lockfile:
 
    ```bash
+   fnm use       # reads .node-version, so you get Node 26
+   node -v       # v26.x
    npm ci
    ```
 

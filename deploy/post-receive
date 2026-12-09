@@ -49,13 +49,20 @@ export SITE_URL="${SITE_URL:-https://docs.example.com}"
 # Log file (appended). Falls back to the build dir if not writable.
 LOG_FILE="${LOG_FILE:-$BUILD_DIR/deploy.log}"
 
-# Node / Bun PATH.
-# Git hooks run with a minimal, non-login environment: nvm, fnm, volta, bun's
-# ~/.bun/bin etc. are usually NOT on PATH. Add the directory that contains
-# `node`/`npm` (and `bun` if you use it). Examples:
-#   /usr/local/bin                        (NodeSource / official tarball)
-#   /home/git/.nvm/versions/node/v22.x/bin (nvm for the git user)
-#   /home/git/.bun/bin                     (bun)
+# Node.js via fnm (Fast Node Manager).
+# Node is NOT taken from apt/brew/system packages. Install fnm once as the hook
+# user (the `git` user for Gitea, or your deploy user) and add Node 26:
+#   curl -fsSL https://fnm.vercel.app/install | bash
+#   fnm install 26 && fnm default 26
+# The hook loads fnm from FNM_PATH, then runs `fnm use` inside the checkout, so
+# the version pinned in the repo's .node-version is what builds the site.
+# If the hook user's HOME is not set correctly (check Gitea's systemd unit),
+# use an absolute path here, e.g. FNM_PATH=/home/git/.local/share/fnm
+FNM_PATH="${FNM_PATH:-${HOME:-/nonexistent}/.local/share/fnm}"
+
+# Base PATH for the hook (git, rsync, flock). Git hooks run with a minimal,
+# non-login environment, so nothing from ~/.bashrc or ~/.zshrc is loaded.
+# Add ~/.bun/bin if you switch the project to Bun.
 export PATH="/usr/local/bin:/usr/bin:/bin:${HOME:-/nonexistent}/.bun/bin:${PATH:-}"
 
 # Permissions applied to deployed files so Caddy (user `caddy`) can read them.
@@ -66,6 +73,21 @@ RSYNC_CHMOD="${RSYNC_CHMOD:-D755,F644}"
 # ---------------------------------------------------------------------------
 
 log() { printf '[docs-deploy] %s\n' "$*"; }
+
+# Puts fnm on PATH and loads its environment (same as the shell setup that the
+# fnm installer appends to ~/.bashrc / ~/.zshrc, which hooks never read).
+load_fnm() {
+  export FNM_DIR="${FNM_DIR:-$FNM_PATH}"
+  [[ -d "$FNM_PATH" ]] && export PATH="$FNM_PATH:$PATH"
+  if ! command -v fnm >/dev/null; then
+    log "ERROR: fnm not found in $FNM_PATH or PATH. Install it as $(id -un):"
+    log "       curl -fsSL https://fnm.vercel.app/install | bash && fnm install 26 && fnm default 26"
+    return 1
+  fi
+  set +u # fnm's generated shell code is not written for `set -u`
+  eval "$(fnm env --use-on-cd --shell bash)"
+  set -u
+}
 
 # The hook runs inside the bare repository (cwd = repo, GIT_DIR usually set).
 REPO_DIR="$(cd "${GIT_DIR:-.}" && pwd -P)"
@@ -112,6 +134,7 @@ log "=== $(date -Is) deploying $DEPLOY_BRANCH @ $short_rev from $REPO_DIR ==="
 for cmd in git rsync flock; do
   command -v "$cmd" >/dev/null || { log "ERROR: '$cmd' not found in PATH ($PATH)"; exit 1; }
 done
+load_fnm
 
 WORKTREE="$BUILD_DIR/worktree"
 
@@ -124,7 +147,18 @@ log "Checked out $(git -C "$WORKTREE" log -1 --format='%h %s (%an)')"
 
 cd "$WORKTREE"
 
-# 2) Clean, lockfile-exact install. Picks the tool matching the committed lockfile.
+# 2) Activate the Node version pinned in the checkout (.node-version).
+#    --install-if-missing downloads it from nodejs.org the first time a new
+#    version is pinned, so bumping .node-version needs no server change.
+if [[ ! -f .node-version ]]; then
+  log "ERROR: .node-version missing in $short_rev — refusing to guess the Node version."
+  exit 1
+fi
+log "Activating Node $(<.node-version) from .node-version with fnm"
+fnm use --install-if-missing
+log "Using node $(node -v), npm $(npm -v) ($(command -v node))"
+
+# 3) Clean, lockfile-exact install. Picks the tool matching the committed lockfile.
 if [[ -f bun.lock || -f bun.lockb ]]; then
   command -v bun >/dev/null || { log "ERROR: bun.lock present but 'bun' not in PATH"; exit 1; }
   log "Installing dependencies: bun install --frozen-lockfile"
@@ -137,7 +171,7 @@ elif [[ -f pnpm-lock.yaml ]]; then
   build_cmd=(pnpm run build)
 elif [[ -f package-lock.json ]]; then
   command -v npm >/dev/null || { log "ERROR: package-lock.json present but 'npm' not in PATH"; exit 1; }
-  log "Installing dependencies: npm ci (node $(node -v))"
+  log "Installing dependencies: npm ci"
   npm ci --no-audit --no-fund --cache "$BUILD_DIR/.npm-cache"
   build_cmd=(npm run build)
 else
@@ -145,17 +179,17 @@ else
   exit 1
 fi
 
-# 3) Production build.
+# 4) Production build.
 log "Building: ${build_cmd[*]}"
 NODE_ENV=production "${build_cmd[@]}"
 
-# 4) Sanity check before touching the live site.
+# 5) Sanity check before touching the live site.
 if [[ ! -f dist/index.html ]]; then
   log "ERROR: dist/index.html missing after build — live site left untouched."
   exit 1
 fi
 
-# 5) Publish. Trailing slashes matter: copy the CONTENTS of dist/ into WEB_ROOT.
+# 6) Publish. Trailing slashes matter: copy the CONTENTS of dist/ into WEB_ROOT.
 #    --delete removes files that no longer exist in the build;
 #    --delay-updates swaps updated files in at the very end.
 phase="sync"
