@@ -1,0 +1,80 @@
+---
+title: Getting Started
+description: Run the docs locally, write a page, and get it published through the dev → main workflow.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+This site is built with [Astro Starlight](https://starlight.astro.build/) and the
+[Lucode](https://lucas-labs.github.io/lucode-starlight-theme/) theme. Every page is a Markdown or
+MDX file in `src/content/docs/`.
+
+## Prerequisites
+
+- Node.js **22.23 or newer** (see `.nvmrc`)
+- npm (included with Node.js)
+- Git, with access to the docs repository
+
+## Run the site locally
+
+<Steps>
+
+1. Clone the repository and switch to the working branch:
+
+   ```bash
+   git clone <your-remote>/hyper-docs.git
+   cd hyper-docs
+   git switch dev
+   ```
+
+2. Install dependencies exactly as pinned in the lockfile:
+
+   ```bash
+   npm ci
+   ```
+
+3. Start the dev server and open http://localhost:4321:
+
+   ```bash
+   npm run dev
+   ```
+
+4. Before you push, check that the production build passes:
+
+   ```bash
+   npm run build && npm run preview
+   ```
+
+</Steps>
+
+## Add a page
+
+Create a file such as `src/content/docs/guides/my-topic.md`:
+
+```md
+---
+title: My Topic
+description: One sentence that appears in search results and link previews.
+---
+
+Write your content here.
+```
+
+Then link it in the `sidebar` array in `astro.config.mjs`:
+
+```js
+{ label: 'My Topic', link: '/guides/my-topic/' },
+```
+
+## Publish your change
+
+<Aside type="caution">
+  Never push directly to `main`. Every push to `main` is deployed to production straight away.
+</Aside>
+
+1. Commit on `dev` (or a `feat/*` branch off `dev`) and push.
+2. Open a pull request from **`dev` to `main`** and get it reviewed.
+3. Merge it. The server builds and deploys the merged commit automatically.
+
+For more on the workflow, rollbacks and the server setup, see
+[Deployment & Auditing](/operations/deployment-and-auditing/).

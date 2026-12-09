@@ -1,0 +1,36 @@
+---
+title: Hyper Docs
+description: Documentation for the Hyper project, built with Astro Starlight.
+template: splash
+hero:
+  layout: centered
+  title: Hyper Docs
+  tagline: Guides and runbooks, reviewed on dev and published from main.
+  announcement:
+    text: New here? Start with the getting started guide
+    link: /guides/getting-started/
+  actions:
+    - text: Get started
+      link: /guides/getting-started/
+      icon: right-arrow
+    - text: Deployment & auditing
+      link: /operations/deployment-and-auditing/
+      variant: secondary
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="Write locally" icon="pencil">
+    Edit Markdown or MDX in `src/content/docs/` and preview it live with `npm run dev`.
+  </Card>
+  <Card title="Review on dev" icon="magnifier">
+    All changes go to `dev` first. Diffs are reviewed in a `dev` → `main` pull request.
+  </Card>
+  <Card title="Publish from main" icon="rocket">
+    A server-side `post-receive` hook builds each push to `main` and syncs it to the web root.
+  </Card>
+  <Card title="Served by Caddy" icon="setting">
+    Static files from `/srv/docs`, with automatic HTTPS and compression.
+  </Card>
+</CardGrid>

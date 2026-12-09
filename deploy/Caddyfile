@@ -1,0 +1,54 @@
+# Caddyfile — serve the static docs build from /srv/docs.
+#
+# Install to /etc/caddy/Caddyfile (or `import` it from there), replace
+# docs.example.com with your domain, then:
+#   sudo caddy validate --config /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# Caddy obtains and renews HTTPS certificates automatically once the domain's
+# DNS points at this server and ports 80/443 are open.
+#
+# Only /srv/docs is served. The git repositories and /var/lib/docs-build live
+# elsewhere on disk and are therefore never reachable over HTTP.
+
+docs.example.com {
+	root * /srv/docs
+
+	# Compress text responses (HTML, CSS, JS, JSON, SVG, ...).
+	encode zstd gzip
+
+	# Defence in depth: never serve dotfiles/dot-directories (.git, .env, ...)
+	# even if one ends up in the web root by mistake.
+	@hidden path_regexp hidden /\.
+	handle @hidden {
+		respond 404
+	}
+
+	# Fingerprinted assets produced by Astro never change -> cache for a year.
+	@immutable path /_astro/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+	# HTML and everything else: always revalidate so deploys show up at once.
+	header ?Cache-Control "public, max-age=0, must-revalidate"
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	# Static files only. Astro emits /path/index.html, which file_server
+	# resolves for /path/ automatically.
+	file_server
+
+	# Starlight generates 404.html; use it for missing pages.
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
+
+	log {
+		output file /var/log/caddy/docs.access.log
+	}
+}
