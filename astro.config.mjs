@@ -57,15 +57,13 @@ export default defineConfig({
         {
           label: 'Start Here',
           items: [
-            { label: 'Getting Started', link: '/guides/getting-started/' },
-            { label: 'Using Environment Variables', link: '/guides/using-environment-variables/' },
-            { label: 'Example: Docker Compose', link: '/guides/docker-compose-example/' },
+            { autogenerate: { directory: 'guides' } },
           ],
         },
         {
-          label: 'Operations',
+          label: 'Safety & Rules',
           items: [
-            { label: 'Deployment & Auditing', link: '/operations/deployment-and-auditing/' },
+            { autogenerate: { directory: 'operations' } },
           ],
         },
       ],
