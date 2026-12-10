@@ -17,10 +17,9 @@
 #                    your local `main` may be stale. Any audited commit SHA
 #                    works too (this is how you roll back without a push).
 #   --source SRC     Git repository to build from. Default: the repository this
-#                    script lives in. On the VPS, point it at the bare repo,
-#                    e.g. /home/git/docs.git or Gitea's
-#                    /var/lib/gitea/data/gitea-repositories/<owner>/<repo>.git
-#   --web-root DIR   Target directory. Default: /srv/docs (or $WEB_ROOT).
+#                    script lives in. On the production server, point it
+#                    at the bare repo, e.g. ~/repos/cookies.git
+#   --web-root DIR   Target directory. Default: /var/www/cookies (or $WEB_ROOT).
 #   --dry-run        Build, then show what rsync WOULD change; publish nothing.
 #
 # Environment overrides: WEB_ROOT, BUILD_DIR, SITE_URL, RSYNC_CHMOD, SSH_OPTS,
@@ -38,7 +37,7 @@
 # =============================================================================
 set -Eeuo pipefail
 
-usage() { sed -n '3,37p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 log()   { printf '[manual-deploy] %s\n' "$*"; }
 die()   { log "ERROR: $*"; exit 1; }
 
@@ -58,7 +57,7 @@ esac
 
 REF="main"
 SOURCE=""
-WEB_ROOT="${WEB_ROOT:-/srv/docs}"
+WEB_ROOT="${WEB_ROOT:-/var/www/cookies}"
 DRY_RUN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -71,7 +70,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-export SITE_URL="${SITE_URL:-https://docs.example.com}"
+export SITE_URL="${SITE_URL:-https://cookies.hyperlk.com}"
 RSYNC_CHMOD="${RSYNC_CHMOD:-D755,F644}"
 SSH_OPTS="${SSH_OPTS:-}"
 

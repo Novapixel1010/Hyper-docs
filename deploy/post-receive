@@ -2,9 +2,11 @@
 # =============================================================================
 # post-receive — build & deploy the docs site when `main` is pushed.
 #
-# Works as:
-#   * a Gitea repository hook (Settings -> Git Hooks -> post-receive), or
-#   * a plain hook in a bare repo on a VPS:  <repo>.git/hooks/post-receive
+# Install it in the bare repo on the production (Caddy) server:
+#   ~/repos/cookies.git/hooks/post-receive   (chmod +x)
+# Gitea's push mirror pushes `main` there, and this hook builds the site and
+# syncs it into /var/www/cookies. It also works as a Gitea repository hook if
+# Gitea ever runs natively on the same host as Caddy.
 #
 # Behaviour
 #   * Reads "<oldrev> <newrev> <refname>" lines from stdin.
@@ -36,28 +38,31 @@ set -Eeuo pipefail
 # Branch that triggers a deploy.
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-main}"
 
-# Scratch area for builds. Must be writable by the user that runs the hook
-# (the `git` user for Gitea, or your SSH deploy user for a bare repo).
-BUILD_DIR="${BUILD_DIR:-/var/lib/docs-build}"
+# Scratch area for builds (checkout, node_modules, npm cache, log, lock).
+# Must be writable by the user the hook runs as: the SSH user that owns the
+# bare repo (your login user on the production server).
+BUILD_DIR="${BUILD_DIR:-${HOME:-/nonexistent}/.cache/cookies-build}"
 
-# Caddy's web root. Must be writable by the hook user and readable by Caddy.
-WEB_ROOT="${WEB_ROOT:-/srv/docs}"
+# Caddy's web root on the HOST. Must be writable by the hook user. Caddy runs
+# in Docker, so this directory must be mounted into the Caddy container (the
+# deploy/Caddyfile expects it at the same path, /var/www/cookies).
+WEB_ROOT="${WEB_ROOT:-/var/www/cookies}"
 
 # Public URL of the site (used by Astro for canonical URLs / sitemap).
-export SITE_URL="${SITE_URL:-https://docs.example.com}"
+export SITE_URL="${SITE_URL:-https://cookies.hyperlk.com}"
 
 # Log file (appended). Falls back to the build dir if not writable.
 LOG_FILE="${LOG_FILE:-$BUILD_DIR/deploy.log}"
 
 # Node.js via fnm (Fast Node Manager).
 # Node is NOT taken from apt/brew/system packages. Install fnm once as the hook
-# user (the `git` user for Gitea, or your deploy user) and add Node 26:
+# user (your login user on the production server) and add Node 26:
 #   curl -fsSL https://fnm.vercel.app/install | bash
 #   fnm install 26 && fnm default 26
 # The hook loads fnm from FNM_PATH, then runs `fnm use` inside the checkout, so
 # the version pinned in the repo's .node-version is what builds the site.
-# If the hook user's HOME is not set correctly (check Gitea's systemd unit),
-# use an absolute path here, e.g. FNM_PATH=/home/git/.local/share/fnm
+# If the hook user's HOME is not set correctly, use an absolute path here,
+# e.g. FNM_PATH=/home/you/.local/share/fnm
 FNM_PATH="${FNM_PATH:-${HOME:-/nonexistent}/.local/share/fnm}"
 
 # Base PATH for the hook (git, rsync, flock). Git hooks run with a minimal,

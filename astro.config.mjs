@@ -6,7 +6,7 @@ import { pluginEnvVars } from './src/lib/env-vars/expressive-code-plugin.mjs';
 
 // Set SITE_URL at build time (e.g. in the post-receive hook) to get correct
 // canonical URLs and sitemap entries. Falls back to a placeholder.
-const site = process.env.SITE_URL ?? 'https://docs.example.com';
+const site = process.env.SITE_URL ?? 'https://cookies.hyperlk.com';
 
 // https://astro.build/config
 export default defineConfig({
