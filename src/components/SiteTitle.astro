@@ -1,0 +1,57 @@
+---
+/**
+ * Site title + version badge. Only used when `siteVersionBadge({ enabled: true })`
+ * is set in astro.config.mjs (see src/lib/site-version/vite-plugin.mjs).
+ */
+import LucodeSiteTitle from 'lucode-starlight/components/overrides/SiteTitle.astro';
+import siteVersion from 'virtual:site-version';
+---
+
+<div class="site-title-with-version">
+  <LucodeSiteTitle />
+  {
+    siteVersion &&
+      (siteVersion.link ? (
+        <a class="site-version" href={siteVersion.link} title="Release notes">
+          {siteVersion.label}
+        </a>
+      ) : (
+        <span class="site-version">{siteVersion.label}</span>
+      ))
+  }
+</div>
+
+<style>
+  .site-title-with-version {
+    display: flex;
+    align-items: center;
+    gap: 0;
+  }
+
+  /* lucode's SiteTitle adds a right margin; move it after the badge instead. */
+  .site-title-with-version :global(.site-title) {
+    margin-right: calc(var(--spacing) * 2);
+  }
+
+  .site-version {
+    display: inline-flex;
+    align-items: center;
+    height: 1.25rem;
+    margin-right: calc(var(--spacing) * 3);
+    padding: 0 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 9999px;
+    background: var(--secondary, transparent);
+    color: var(--muted-foreground);
+    font-family: var(--__sl-font-mono, ui-monospace, monospace);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    text-decoration: none;
+  }
+
+  a.site-version:hover {
+    color: var(--foreground);
+  }
+</style>

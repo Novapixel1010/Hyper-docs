@@ -40,15 +40,10 @@ const { vars } = Astro.props;
             data-env-key={v.key}
             data-env-default={v.default}
             data-env-label={v.label}
-            aria-describedby={`env-token-${v.key}`}
             autocomplete="off"
             autocapitalize="off"
             spellcheck="false"
           />
-          <code id={`env-token-${v.key}`} class="env-field__token">
-            <span class="sr-only">Replaces </span>
-            {`{{${v.key}}}`}
-          </code>
         </div>
       ))
     }
@@ -145,13 +140,6 @@ const { vars } = Astro.props;
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, var(--foreground)) 35%, transparent);
   }
 
-  .env-field__token {
-    align-self: flex-start;
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-    background: none;
-    padding: 0;
-  }
 
   .env-bar__reset {
     display: inline-flex;

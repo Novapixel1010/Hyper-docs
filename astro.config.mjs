@@ -3,14 +3,26 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import lucode from 'lucode-starlight';
 import { pluginEnvVars } from './src/lib/env-vars/expressive-code-plugin.mjs';
+import { siteVersionBadge } from './src/lib/site-version/vite-plugin.mjs';
+
+// Version badge shown next to the site title in the header.
+// Set `enabled: false` to hide it. `link` is optional (e.g. a changelog page).
+const siteVersion = {
+  enabled: true,
+  label: 'v0.1.0',
+  // link: '/changelog/',
+};
 
 // Set SITE_URL at build time (e.g. in the post-receive hook) to get correct
 // canonical URLs and sitemap entries. Falls back to a placeholder.
-const site = process.env.SITE_URL ?? 'https://docs.example.com';
+const site = process.env.SITE_URL ?? 'https://cookies.hyperlk.com';
 
 // https://astro.build/config
 export default defineConfig({
   site,
+  vite: {
+    plugins: [siteVersionBadge(siteVersion)],
+  },
   integrations: [
     starlight({
       title: 'Hyper Docs',
@@ -31,6 +43,10 @@ export default defineConfig({
         lucode({
           // We intentionally override MarkdownContent (see above).
           warnOverrides: false,
+          // Footer text (inline Markdown: **bold**, _italic_, [links](https://...)).
+          // Replaces the theme's attribution. The theme shows the footer on
+          // splash pages (home, 404); regular doc pages don't have one.
+          footerText: '© 2026 Hyper Docs · [cookies.hyperlk.com](https://cookies.hyperlk.com)',
           navLinks: [
             { label: 'Docs', link: '/guides/getting-started/' },
             { label: 'Operations', link: '/operations/deployment-and-auditing/' },
@@ -41,15 +57,13 @@ export default defineConfig({
         {
           label: 'Start Here',
           items: [
-            { label: 'Getting Started', link: '/guides/getting-started/' },
-            { label: 'Using Environment Variables', link: '/guides/using-environment-variables/' },
-            { label: 'Example: Docker Compose', link: '/guides/docker-compose-example/' },
+            { autogenerate: { directory: 'guides' } },
           ],
         },
         {
-          label: 'Operations',
+          label: 'Safety & Rules',
           items: [
-            { label: 'Deployment & Auditing', link: '/operations/deployment-and-auditing/' },
+            { autogenerate: { directory: 'operations' } },
           ],
         },
       ],

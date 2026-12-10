@@ -1,39 +1,415 @@
 # Hyper Docs
 
-Documentation site built with [Astro Starlight](https://starlight.astro.build/) and the
+Documentation site for **https://cookies.hyperlk.com**, built with
+[Astro Starlight](https://starlight.astro.build/) and the
 [`lucode-starlight`](https://lucas-labs.github.io/lucode-starlight-theme/guides/getting-started/)
 theme.
 
-- **Branches:** work on `dev`, audit, then merge to `main`.
-- **Deployment:** a server-side Git `post-receive` hook (Gitea or a bare repo on a VPS) builds
-  every push to `main` and syncs `dist/` to `/srv/docs`.
-- **Hosting:** Caddy serves the static files from `/srv/docs`.
+- **Workflow:** work on `dev`, review a pull request in Gitea, then merge to `main`.
+- **Deployment:** Gitea push-mirrors to a bare repo on the production server. Its `post-receive`
+  hook builds every change to `main` and syncs `dist/` into `/var/www/cookies`.
+- **Hosting:** Caddy (Docker) serves `/var/www/cookies`.
 
-## Repository layout
+Contents: [deployment](#how-deployment-works) comes first, followed by
+[installation and local development](#installation-and-local-development),
+[footer](#footer), [version badge](#version-badge), [Environments](#environments-reader-specific-values-in-code-blocks) and the
+[repository layout](#repository-layout).
+
+## How deployment works
 
 ```text
-.
-├── astro.config.mjs              # Starlight + lucode-starlight configuration, sidebar
-├── .node-version                # Node version for fnm (26), used locally and by the hook
-├── package.json / package-lock.json  # npm; lockfile is committed for deterministic builds
-├── public/                       # copied verbatim into dist/ (favicon, robots.txt, ...)
-├── src/
-│   ├── components/               # MarkdownContent override + Environments bar
-│   ├── lib/env-vars/             # Environments: Expressive Code plugin, client script, token syntax
-│   ├── content.config.ts         # docs collection: Lucode schema extension + envVars
-│   └── content/docs/
-│       ├── index.mdx             # landing page (splash)
-│       ├── guides/getting-started.mdx
-│       ├── guides/using-environment-variables.md   # Environments authoring guide
-│       ├── guides/docker-compose-example.md        # Environments example (plain .md)
-│       └── operations/deployment-and-auditing.mdx   # mirrors the ops guide below
-└── deploy/
-    ├── post-receive              # server-side Git hook: build + deploy on push to main
-    ├── manual-deploy.sh          # manual / fallback deploy (on the VPS or over SSH)
-    └── Caddyfile                 # production Caddy site config for /srv/docs
+ your machine            Gitea server (Docker)            production server (Caddy host)
+ ────────────            ─────────────────────            ──────────────────────────────
+ git push dev  ────────▶ dev branch, review PR
+                         merge PR dev → main
+                           │ push mirror (SSH)
+                           └──────────────────────────▶ ~/repos/cookies.git (bare repo)
+                                                          post-receive hook, main only:
+                                                           1. clone the pushed commit
+                                                           2. fnm use (.node-version → Node 26)
+                                                           3. npm ci && npm run build
+                                                           4. rsync dist/ → /var/www/cookies
+                                                                              │ bind mount
+                                                         Caddy container ◀────┘
+                                                         https://cookies.hyperlk.com
 ```
 
-## Local development
+- **Gitea** (running in Docker) is where you push `dev`, review pull requests and merge into
+  `main`. Gitea itself never builds anything, so its container needs no Node, no rsync and no
+  custom hooks.
+- A Gitea **push mirror** copies every change to a **bare repository** on the production server.
+- That repo's **`post-receive` hook** deploys only when `main` changes. It ignores `dev`, feature
+  branches and tags. It builds the exact pushed commit with the Node version from
+  `.node-version` and installs dependencies strictly from `package-lock.json`. It then copies
+  `dist/` into `/var/www/cookies` with `rsync -a --delete --delay-updates`.
+- **Caddy** (also in Docker) serves `/var/www/cookies`, which is bind-mounted into its container.
+- A failed build never touches the live site. Deploys run one at a time and are logged to
+  `~/.cache/cookies-build/deploy.log`. The live commit is recorded in
+  `~/.cache/cookies-build/DEPLOYED_REV`.
+
+## What each machine needs
+
+| Machine | Needs | Why |
+| --- | --- | --- |
+| **Your machine** (local development) | `git`, fnm + Node 26 | Clone, edit, `npm run dev` / `npm run build`, push to Gitea. |
+| **Gitea server** | Gitea (Docker) with SSH access to the production server | Hosts the repo, PRs and branch protection, and runs the push mirror. `git` on the host is only needed if you clone the repo there yourself. The deploy doesn't use it. |
+| **Production server** (Caddy host) | `git`, `rsync`, `flock` (`util-linux`), `curl` + `unzip` (for the fnm installer), fnm + Node 26 for your login user | Holds the bare repo. The hook clones, builds and syncs here. |
+| **Caddy container** | `/var/www/cookies` mounted at the same path | Only serves files. It needs no `git` and no Node. |
+
+So **yes, `git` is needed on both** your development machine and the production server. On
+production it is used by the bare repo and by the hook, which clones each commit before
+building it.
+
+## Settings to configure
+
+Everything you need to change is listed here. Everything else works with its default.
+
+| Setting | Where | Value |
+| --- | --- | --- |
+| Production SSH login | Gitea push mirror URL, `manual-deploy.sh remote` | `you@caddy.example.com`: replace `you` with your login user and the host with your server |
+| Bare repo path | Production server, push mirror URL | `/home/you/repos/cookies.git` (`~/repos/cookies.git`) |
+| `WEB_ROOT` | Top of `deploy/post-receive` | `/var/www/cookies` (default) |
+| `SITE_URL` | Top of `deploy/post-receive` | `https://cookies.hyperlk.com` (default; used for canonical URLs and the sitemap) |
+| `BUILD_DIR` | Top of `deploy/post-receive` | `~/.cache/cookies-build` (default) |
+| `FNM_PATH` | Top of `deploy/post-receive` | `~/.local/share/fnm` (default; the fnm installer's location) |
+| `DEPLOY_BRANCH` | Top of `deploy/post-receive` | `main` (default) |
+| Caddy volume | Caddy's `docker-compose.yml` | `/var/www:/var/www:ro` |
+| Caddyfile | Caddy's config directory | `deploy/Caddyfile` (site block + `error_handling` snippet) |
+| Push mirror | Gitea → repo → Settings → Repository → Mirror Settings | URL above, SSH authentication, **Sync when commits are pushed** |
+| Branch protection | Gitea → repo → Settings → Branches | Protect `main` (see [Protect `main`](#protect-main)) |
+
+## 1. Set up the production server
+
+Run these as **your login user** on the production (Caddy) server. Replace `you` with that
+user's name wherever it appears.
+
+### 1.1 Install the system tools
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git rsync util-linux curl unzip     # util-linux provides flock
+```
+
+Node.js is **not** installed from apt. It comes from fnm in the next step.
+
+### 1.2 Install fnm and Node 26
+
+```bash
+curl -fsSL https://fnm.vercel.app/install | bash
+export PATH="$HOME/.local/share/fnm:$PATH" && eval "$(fnm env)"
+fnm install 26 && fnm default 26
+node -v                                   # v26.x
+```
+
+Astro requires Node `>=22.23.4`. This project targets **Node 26**, pinned in `.node-version`.
+The hook runs `fnm use --install-if-missing` in each checkout, so if you change `.node-version`
+in a commit, the next deploy installs that version automatically.
+
+### 1.3 Create the web root
+
+```bash
+sudo mkdir -p /var/www/cookies
+sudo chown "$USER": /var/www/cookies
+```
+
+Files are synced with mode `755`/`644`, so the Caddy container can read them.
+
+### 1.4 Create the bare repository and install the hook
+
+```bash
+mkdir -p ~/repos
+git init --bare --initial-branch=main ~/repos/cookies.git
+```
+
+Copy the hook from your machine. Run this from your checkout of this repo:
+
+```bash
+scp deploy/post-receive you@caddy.example.com:repos/cookies.git/hooks/post-receive
+ssh you@caddy.example.com chmod +x repos/cookies.git/hooks/post-receive
+```
+
+The hook that runs is this server copy, not the one in the repo. Copy it again whenever you
+change `deploy/post-receive`.
+
+Don't set `receive.denyDeletes` or `receive.denyNonFastForwards` on this repo. The push mirror
+copies every branch change from Gitea, including deleted and rebased feature branches, and
+those settings would make it fail. `main` is protected in Gitea instead.
+
+### 1.5 Check the hook's environment
+
+Hooks run without your shell profile, so test with the same minimal environment the hook gets:
+
+```bash
+env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin bash -c '
+  export PATH="$HOME/.local/share/fnm:$PATH"
+  eval "$(fnm env --use-on-cd --shell bash)"
+  command -v git rsync flock fnm && fnm list && node -v'
+```
+
+You should see the four tool paths, Node 26 in `fnm list`, and `v26.x`.
+
+## 2. Configure Caddy (Docker)
+
+Mount the web root into the Caddy container **at the same path**, so the paths in the
+Caddyfile match the host. In Caddy's `docker-compose.yml`:
+
+```yaml
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /var/www:/var/www:ro           # /var/www/cookies (+ /var/www/custom-404)
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
+```
+
+Mounting all of `/var/www` (read-only) also covers `/var/www/custom-404`. Mount the parent
+directory rather than `/var/www/cookies` alone, so the mount keeps working when you recreate
+that directory.
+
+Then add the contents of [`deploy/Caddyfile`](deploy/Caddyfile) to your Caddyfile. It contains
+your shared `(error_handling)` snippet and this site block:
+
+```text
+# cookie docs site
+cookies.hyperlk.com {
+	encode gzip
+
+	root * /var/www/cookies
+
+	try_files {path} {path}.html
+
+	file_server
+
+	# Missing pages: the site's own 404 page (built by Starlight).
+	handle_errors {
+		@404 {
+			expression {err.status_code} == 404
+		}
+		handle @404 {
+			rewrite * /404.html
+			file_server
+		}
+		respond "{err.status_code} - {err.status_text}"
+	}
+
+	# Or use the shared hypernova-404 page instead: delete handle_errors above and
+	# uncomment:
+	# import error_handling
+}
+```
+
+The `(error_handling)` snippet must appear in the Caddyfile **before** any site that imports
+it. Validate and reload:
+
+```bash
+docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
+docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+```
+
+By default, `cookies.hyperlk.com` serves **its own** 404 page, which Starlight builds into
+`/var/www/cookies/404.html`. Readers who hit a missing page keep the docs header, sidebar and
+search.
+
+### Optional: hypernova-404 error page
+
+To use [hypernova-404](https://github.com/Novapixel1010/hypernova-404) instead, a self-contained
+Tron-themed page with a mini-game, install it where the `error_handling` snippet looks for it:
+
+```bash
+git clone --depth 1 https://github.com/Novapixel1010/hypernova-404 /tmp/hypernova-404
+sudo install -D -m 644 /tmp/hypernova-404/index.html /var/www/custom-404/404.html
+rm -rf /tmp/hypernova-404
+```
+
+Then, in the `cookies.hyperlk.com` block, delete the `handle_errors { ... }` block,
+uncomment `import error_handling`, and reload Caddy. Your snippet also serves this page for
+**502** errors. Its old comment mentioned a `502.html`, but it actually rewrites to `404.html`.
+To show a separate page, add `/var/www/custom-404/502.html` and change that `rewrite` to
+`/502.html`.
+
+## 3. Connect Gitea with a push mirror
+
+The push mirror delivers `main` from Gitea to the production bare repo, so merging a pull
+request into `main` deploys the site.
+
+1. In Gitea, open the repo and go to **Settings → Repository → Mirror Settings → Push Mirror**.
+2. **Git Remote Repository URL**: `ssh://you@caddy.example.com/home/you/repos/cookies.git`. Add
+   `:PORT` after the host if SSH doesn't use port 22.
+3. Tick **Use SSH authentication**. Gitea generates a key pair for this mirror.
+4. Tick **Sync when commits are pushed**. Keep a **Mirror Interval** (for example `8h`) as a
+   safety net.
+5. Click **Add Push Mirror**, then **Copy public key** on the new mirror.
+6. On the production server, add that key to `~/.ssh/authorized_keys` for your login user,
+   restricted to Git so the key can't open a shell:
+
+   ```text
+   restrict,command="git-shell -c \"$SSH_ORIGINAL_COMMAND\"" ssh-ed25519 AAAA... gitea-push-mirror
+   ```
+
+7. Back in Gitea, click **Synchronize now**. Check that **Last update** shows a time and no
+   error.
+
+The push mirror runs inside the Gitea container, so the container must be able to reach the
+production server on its SSH port. Nothing else needs to be installed in Gitea.
+
+Gitea pushes **all** branches. The hook prints `Ignoring push to refs/heads/dev` for anything
+that isn't `main`.
+
+## 4. First deploy and checks
+
+1. Push `main` to Gitea, or merge a pull request into it, and wait for the mirror to sync.
+2. On the production server, watch the deploy:
+
+   ```bash
+   tail -f ~/.cache/cookies-build/deploy.log
+   ```
+
+   A good run ends with `=== deployed <sha> in <n>s ===`.
+3. Open `https://cookies.hyperlk.com`. Also open a missing URL such as `/nope` to see the 404
+   page.
+4. Check that the live commit matches `main` in Gitea:
+
+   ```bash
+   cat ~/.cache/cookies-build/DEPLOYED_REV
+   ```
+
+If nothing happens after a merge, look at the mirror's **Last update** and error in Gitea
+first. If the push reached the server, the hook's output is in `deploy.log`.
+
+## Git branch and audit workflow
+
+| Branch    | Purpose                                                       | Deploys? |
+| --------- | ------------------------------------------------------------- | -------- |
+| `main`    | Audited, published state of the docs. Protected in Gitea.     | Yes      |
+| `dev`     | Integration branch. All work lands here first.                | No       |
+| `feat/*`  | Optional short-lived branches off `dev` for larger changes.   | No       |
+
+### Day-to-day
+
+```bash
+git switch dev
+git pull --ff-only
+# ...edit docs...
+npm run build                      # make sure it still builds
+git add -A
+git commit -m "docs: describe X"
+git push origin dev
+```
+
+### Review before publishing
+
+In Gitea, open a pull request **`dev` → `main`**. Review the *Files changed* tab, get a second
+approval if you have a reviewer, then merge. Gitea pushes the merge to production through the
+mirror, and the hook deploys it.
+
+To review locally first:
+
+```bash
+git fetch origin
+git log --oneline origin/main..origin/dev   # commits that would be published
+git diff origin/main...origin/dev           # the exact changes
+```
+
+`git log --first-parent main` lists each publish (merge) with the person who made it.
+
+### Protect `main`
+
+In Gitea, go to **Repository → Settings → Branches → Add branch protection rule** for `main`:
+
+- Turn off direct pushes, or whitelist only release managers.
+- Require at least one approval. Turn on *Block merge on rejected reviews* and *Dismiss stale
+  approvals*.
+- Leave force-push **off**.
+- Set *Settings → Repository → Default Branch* to `main`.
+
+## Manual deploy and rollback
+
+### Re-run the deploy on the server
+
+To redeploy the current `main` without a new push (for example after fixing `PATH` or the
+Caddy mount), run this on the production server:
+
+```bash
+cd ~/repos/cookies.git
+echo "0000000000000000000000000000000000000000 $(git rev-parse main) refs/heads/main" \
+  | GIT_DIR=. hooks/post-receive
+```
+
+### Deploy with `deploy/manual-deploy.sh`
+
+The script clones the repo, checks out a ref, runs `fnm use` with `.node-version`, installs from
+the lockfile, builds, and syncs `dist/`. It refuses to publish if the build fails.
+
+**From your machine over SSH.** It builds locally (you need fnm and Node 26), then rsyncs to the
+server:
+
+```bash
+git fetch origin
+deploy/manual-deploy.sh remote you@caddy.example.com --ref origin/main
+deploy/manual-deploy.sh remote you@caddy.example.com --ref origin/main --dry-run   # preview only
+```
+
+**On the production server.** It builds straight from the bare repo:
+
+```bash
+git -C ~/repos/cookies.git show main:deploy/manual-deploy.sh > ~/manual-deploy.sh
+bash ~/manual-deploy.sh local --source ~/repos/cookies.git --ref main
+```
+
+Options: `--web-root DIR` (default `/var/www/cookies`) and `--dry-run`. Environment variables:
+`SITE_URL`, `SSH_OPTS="-p 2222"`, `BUILD_DIR` and `FNM_PATH`.
+
+### Roll back to a previous audited commit
+
+First, find a good commit:
+
+```bash
+git log --first-parent --oneline origin/main       # one line per publish
+```
+
+On the server, `cat ~/.cache/cookies-build/DEPLOYED_REV` shows what is live now.
+
+**1. Preferred: revert through the normal workflow.** This keeps the audit trail intact.
+
+```bash
+git switch dev && git pull --ff-only
+git revert --no-edit <bad-commit>         # for a merge commit: git revert -m 1 <merge-commit>
+git push origin dev
+# open PR dev → main, review, merge → the mirror and hook redeploy
+```
+
+**2. Emergency: put an old build live now, then fix `main`.** Republish a known-good commit
+without touching Git history:
+
+```bash
+deploy/manual-deploy.sh remote you@caddy.example.com --ref <good-sha>
+```
+
+The next change to `main` deploys whatever `main` contains, so follow up with option 1.
+
+**3. Last resort: reset `main`.** Only do this if the bad commit must disappear from `main`
+(for example, leaked secrets). Allow force-pushes on `main` in Gitea temporarily, then:
+
+```bash
+git switch main
+git reset --hard <good-sha>
+git push --force-with-lease origin main    # the mirror force-pushes it to production, which deploys it
+```
+
+Turn force-push protection back on afterwards, and reset `dev` onto the new `main`.
+
+## Installation and local development
 
 ### Node.js via fnm
 
@@ -72,6 +448,42 @@ npm run preview     # serve dist/ locally to check the production build
 > **Using Bun instead?** Run `bun install`, commit `bun.lock`, and delete `package-lock.json`. The
 > hook and `manual-deploy.sh` detect the lockfile and run `bun install --frozen-lockfile` /
 > `bun run build` (Node still comes from fnm, and `bun` must be on the hook's `PATH`).
+
+## Footer
+
+The footer text is set with lucode-starlight's `footerText` option in `astro.config.mjs`. It
+replaces the theme's default attribution, so no CSS is needed to hide it:
+
+```js
+lucode({
+  footerText: '© 2026 Hyper Docs · [cookies.hyperlk.com](https://cookies.hyperlk.com)',
+}),
+```
+
+- The value is **inline Markdown**: `**bold**`, `_italic_` and `[links](https://...)` work.
+- For several languages, pass an object keyed by locale: `{ en: '...', es: '...' }`.
+- The theme shows the footer on **splash pages** (the home page and the 404 page). Regular doc
+  pages have no site footer, only "Last updated" and previous/next links.
+
+## Version badge
+
+A small version label (for example `v0.1.0`) can appear next to the site title in the header.
+Neither Starlight nor lucode-starlight has this option, so this repo adds it. Configure it at
+the top of `astro.config.mjs`:
+
+```js
+const siteVersion = {
+  enabled: true,          // false hides the badge; the header is then exactly the theme's
+  label: 'v0.1.0',        // the text shown; update it when you release
+  // link: '/changelog/', // optional: makes the badge a link, e.g. to release notes
+};
+```
+
+How it works: lucode-starlight's header imports its site title directly, so Starlight's
+`components.SiteTitle` override can't replace it. `src/lib/site-version/vite-plugin.mjs`
+redirects that one import to `src/components/SiteTitle.astro`, which renders the theme's own
+site title followed by the badge. When `enabled` is `false`, nothing is redirected. If a future
+theme update renames that file, the badge silently disappears and the site still builds.
 
 ## Environments: reader-specific values in code blocks
 
@@ -123,337 +535,27 @@ Implementation:
 | `src/lib/env-vars/client.ts` | Browser: storage, live substitution, rewriting the Copy button's `data-code` |
 | `src/lib/env-vars/tokens.mjs` | Token and escape syntax shared by the build and the browser |
 
-## How deployment works
+## Repository layout
 
 ```text
- workstation                     server (Gitea or bare repo)                    Caddy
- ───────────                     ───────────────────────────                    ─────
- git push dev   ───────────────▶ post-receive: "ignoring refs/heads/dev"
- PR dev → main  ───────────────▶ post-receive: refs/heads/main
-   (audited)                       1. clone $newrev → /var/lib/docs-build/worktree
-                                   2. npm ci (exactly the committed lockfile)
-                                   3. npm run build → dist/
-                                   4. rsync -a --delete dist/ /srv/docs/ ─────▶ serves /srv/docs
+.
+├── astro.config.mjs              # Starlight + lucode-starlight configuration, sidebar
+├── .node-version                # Node version for fnm (26), used locally and by the hook
+├── package.json / package-lock.json  # npm; lockfile is committed for deterministic builds
+├── public/                       # copied verbatim into dist/ (favicon, robots.txt, ...)
+├── src/
+│   ├── components/               # MarkdownContent override + Environments bar, SiteTitle + version badge
+│   ├── lib/env-vars/             # Environments: Expressive Code plugin, client script, token syntax
+│   ├── lib/site-version/         # Version badge: Vite plugin
+│   ├── content.config.ts         # docs collection: Lucode schema extension + envVars
+│   └── content/docs/
+│       ├── index.mdx             # landing page (splash)
+│       ├── guides/getting-started.mdx
+│       ├── guides/using-environment-variables.md   # Environments authoring guide
+│       ├── guides/docker-compose-example.md        # Environments example (plain .md)
+│       └── operations/deployment-and-auditing.mdx   # mirrors the ops guide below
+└── deploy/
+    ├── post-receive              # hook for the production bare repo: build + deploy on push to main
+    ├── manual-deploy.sh          # manual / fallback deploy (on the VPS or over SSH)
+    └── Caddyfile                 # Caddy site block for cookies.hyperlk.com + error_handling snippet
 ```
-
-- Only `refs/heads/main` deploys. Pushes to `dev`, feature branches and tags are ignored.
-- The hook builds the exact pushed commit in a fresh checkout and installs dependencies strictly
-  from the committed lockfile (`npm ci`; `bun install --frozen-lockfile` if you switch to Bun).
-- A failed build never touches the live site, and `dist/index.html` must exist before anything
-  is synced.
-- `rsync --delete --delay-updates` swaps the new files in at the end of the transfer and removes
-  pages that no longer exist.
-- Deploys run one at a time (`flock`). Each run is appended to `/var/lib/docs-build/deploy.log`,
-  and the live commit is written to `/var/lib/docs-build/DEPLOYED_REV`.
-
-## Git branch and audit workflow
-
-| Branch    | Purpose                                                                   | Deploys? |
-| --------- | ------------------------------------------------------------------------- | -------- |
-| `main`    | Audited, published state of the docs. Protected.                          | Yes      |
-| `dev`     | Integration branch. All work lands here first.                            | No       |
-| `feat/*`  | Optional short-lived branches off `dev` for larger changes.               | No       |
-
-### Day-to-day
-
-```bash
-git switch dev
-git pull --ff-only
-# ...edit docs...
-npm run build                      # make sure it still builds
-git add -A
-git commit -m "docs: describe X"
-git push origin dev
-```
-
-### Review before publishing
-
-**In Gitea:** open a pull request **`dev` → `main`**, review the *Files changed* tab, let a
-second person approve it if you have one, then merge it. The merge is a push to `main`, so the
-hook deploys it.
-
-**Locally (no Gitea / bare-repo remote):**
-
-```bash
-git fetch origin
-git log --oneline origin/main..origin/dev   # commits that would be published
-git diff origin/main...origin/dev           # the exact changes
-git switch main
-git pull --ff-only
-git merge --no-ff dev -m "release: publish docs $(date +%F)"
-git push origin main                        # ← this triggers the deploy
-git switch dev
-```
-
-`--no-ff` leaves a merge commit, so `git log --first-parent main` lists each publish with the
-person who made it. You can also tag what you publish (`git tag -a docs-2026-12-09 -m "..."`) to
-make later audits and rollbacks easier.
-
-### Protect `main`
-
-**Gitea:** *Repository → Settings → Branches → Add branch protection rule* for `main`:
-
-- Turn off direct pushes (or whitelist only release managers).
-- Require at least one approval. Turn on *Block merge on rejected reviews* and *Dismiss stale
-  approvals*.
-- Leave force-push **off**.
-- Set *Settings → Repository → Default Branch* to `main`.
-
-**Bare repo on a VPS:** Git has no per-branch permissions, but you can block history rewrites
-and branch deletion:
-
-```bash
-git -C /home/deploy/docs.git config receive.denyNonFastForwards true
-git -C /home/deploy/docs.git config receive.denyDeletes true
-```
-
-## Server and Caddy setup
-
-These steps assume a Debian/Ubuntu VPS. Replace `git` with your deploy user if you are not
-using Gitea (for example `deploy`).
-
-### 1. Create the build and web directories
-
-```bash
-sudo mkdir -p /var/lib/docs-build /srv/docs
-sudo chown git:git /var/lib/docs-build /srv/docs
-sudo chmod 755 /srv/docs        # Caddy only needs read access
-```
-
-- `/var/lib/docs-build` is scratch space: the checkout, `node_modules`, npm cache, log and
-  lock file. Node itself lives in the hook user's fnm directory, not here. You can delete it at any time.
-- `/srv/docs` is the only directory Caddy serves. Files are synced with mode `755`/`644`, so the
-  `caddy` user can read them without owning them.
-
-### 2. Install the tools and Node.js (via fnm)
-
-Node.js is managed with [fnm](https://github.com/Schniz/fnm) for the user that runs the hook. It
-is **not** installed from apt or any other system package manager. Astro requires Node
-`>=22.23.4`, and this project targets **Node 26**, pinned in `.node-version`.
-
-System tools first (`curl` and `unzip` are needed by the fnm installer):
-
-```bash
-sudo apt-get update
-sudo apt-get install -y rsync git util-linux curl unzip     # util-linux provides flock
-```
-
-Then install fnm and Node 26 **as the hook user**. That is `git` for Gitea, or your deploy user
-(for example `deploy`) for a bare repo:
-
-```bash
-sudo -u git -H bash -c 'curl -fsSL https://fnm.vercel.app/install | bash'
-sudo -u git -H bash -c 'export PATH="$HOME/.local/share/fnm:$PATH"; fnm install 26 && fnm default 26'
-```
-
-This puts fnm in `~/.local/share/fnm` for that user. The installer also edits that user's shell
-rc file, but hooks never read it. Instead, `deploy/post-receive` loads fnm explicitly
-(`FNM_PATH`, then `eval "$(fnm env --use-on-cd)"`) and runs `fnm use` in the checkout, so the
-version in `.node-version` builds the site.
-
-To move to a newer Node, change `.node-version` in a commit. The hook runs `fnm use
---install-if-missing`, so the server fetches the new version from nodejs.org on the next deploy.
-
-### 3. Check the hook user's environment
-
-Hooks run with a minimal, non-login environment, so nothing in `~/.bashrc` or `~/.zshrc` is
-loaded. Test with the same environment the hook gets:
-
-```bash
-sudo -u git env -i HOME=/home/git PATH=/usr/local/bin:/usr/bin:/bin bash -c '
-  export PATH="$HOME/.local/share/fnm:$PATH"
-  eval "$(fnm env --use-on-cd --shell bash)"
-  command -v git rsync flock fnm && fnm list && node -v'
-```
-
-You should see the tool paths, Node 26 in `fnm list`, and `v26.x`. If `fnm` is not found, check
-that the user's `HOME` is correct. Gitea's systemd unit usually sets `HOME=/home/git`. If it
-isn't, set `FNM_PATH` near the top of `deploy/post-receive` to the absolute path, for example
-`/home/git/.local/share/fnm`.
-
-### 4. Configure Caddy
-
-```bash
-sudo apt-get install -y caddy          # see caddyserver.com/docs/install for the apt repo
-sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
-sudo sed -i 's/docs.example.com/docs.your-domain.tld/' /etc/caddy/Caddyfile
-sudo mkdir -p /var/log/caddy && sudo chown caddy:caddy /var/log/caddy
-sudo caddy validate --config /etc/caddy/Caddyfile
-sudo systemctl reload caddy
-```
-
-The Caddyfile serves only `/srv/docs`, compresses responses with zstd/gzip, caches the
-fingerprinted `/_astro/*` assets for a year, uses Starlight's `404.html`, and returns 404 for any
-dot-path such as `/.git/` or `/.env`. Repositories and build directories live outside the web
-root, so they can never be served.
-
-Also set the public URL in `deploy/post-receive` (`SITE_URL`) so canonical links and the
-sitemap point at your domain.
-
-## Enabling the `post-receive` hook
-
-Pick **one** of the options below.
-
-### Option A: Gitea
-
-1. **Allow custom hooks.** Since Gitea 1.13 they are off by default. In `app.ini` (often
-   `/etc/gitea/app.ini`):
-
-   ```ini
-   [security]
-   DISABLE_GIT_HOOKS = false
-   ```
-
-   Then restart Gitea with `sudo systemctl restart gitea`.
-
-2. **Grant hook permission to trusted admins only.** A Git hook runs arbitrary shell commands as
-   the Gitea system user. Anyone who can edit a hook effectively has a shell on the server.
-   Under *Site Administration → User Accounts → (user) → Edit*, tick **May Create Git Hooks**
-   only for administrators you trust with that access. Leave it off for everyone else.
-
-3. **Install the hook.** In the docs repository, go to *Settings → Git Hooks → post-receive →
-   edit (pencil icon)*. Paste the full contents of `deploy/post-receive`, adjust the
-   configuration block (`BUILD_DIR`, `WEB_ROOT`, `SITE_URL`, `PATH`), and click **Update Hook**.
-
-4. **Test it.** Push to `dev`: the push output shows `remote: [docs-deploy] Ignoring push to
-   refs/heads/dev`. Then merge a PR into `main` (or push to it) and watch the build:
-
-   ```bash
-   sudo tail -f /var/lib/docs-build/deploy.log
-   ```
-
-Gitea in Docker: hooks run *inside* the Gitea container. That container must contain fnm with
-Node 26 (for its `git` user), `rsync` and `flock`, and `/srv/docs` and `/var/lib/docs-build` must be bind-mounted into
-it. A native (systemd) Gitea install avoids this.
-
-### Option B: Bare Git repository on a VPS (over SSH)
-
-On the **server**:
-
-```bash
-# a dedicated deploy user that owns the repo, the build dir and the web root
-sudo adduser --disabled-password --gecos "" deploy
-
-# Node.js for that user via fnm (see "Install the tools and Node.js")
-sudo -u deploy -H bash -c 'curl -fsSL https://fnm.vercel.app/install | bash'
-sudo -u deploy -H bash -c 'export PATH="$HOME/.local/share/fnm:$PATH"; fnm install 26 && fnm default 26'
-sudo mkdir -p /var/lib/docs-build /srv/docs
-sudo chown deploy:deploy /var/lib/docs-build /srv/docs
-
-# add your public key so you can push
-sudo -u deploy mkdir -p /home/deploy/.ssh
-sudo -u deploy tee -a /home/deploy/.ssh/authorized_keys < /path/to/your_key.pub
-
-# the bare repository
-sudo -u deploy git init --bare --initial-branch=main /home/deploy/docs.git
-sudo -u deploy git -C /home/deploy/docs.git config receive.denyNonFastForwards true
-sudo -u deploy git -C /home/deploy/docs.git config receive.denyDeletes true
-```
-
-From your **workstation**, install the hook and add the remote:
-
-```bash
-scp deploy/post-receive deploy@your-vps:/home/deploy/docs.git/hooks/post-receive
-ssh deploy@your-vps chmod +x /home/deploy/docs.git/hooks/post-receive
-
-git remote add vps deploy@your-vps:/home/deploy/docs.git
-git push -u vps dev                 # ignored by the hook
-git push -u vps main                # builds and deploys
-```
-
-After you edit `deploy/post-receive` in the repo, copy it to the server again with the same
-`scp` command. The hook that runs is the server copy, not the one committed in the repo.
-
-## Manual deploy and rollback
-
-### Manual deploy with `deploy/manual-deploy.sh`
-
-The script clones the repo into a temporary directory, checks out the requested ref, installs
-from the lockfile, builds, and syncs `dist/`. It refuses to publish if the build fails.
-
-**On the VPS**, building straight from the server's repository:
-
-```bash
-# bare repo (Option B)
-sudo -u deploy /path/to/checkout/deploy/manual-deploy.sh local \
-  --source /home/deploy/docs.git --ref main
-
-# Gitea (repository path depends on [repository] ROOT in app.ini)
-sudo -u git /path/to/checkout/deploy/manual-deploy.sh local \
-  --source /var/lib/gitea/data/gitea-repositories/OWNER/REPO.git --ref main
-```
-
-**From your workstation over SSH**. This builds locally and rsyncs to the server, so it needs
-SSH access as a user that can write to `/srv/docs`:
-
-```bash
-git fetch origin
-deploy/manual-deploy.sh remote deploy@your-vps --ref origin/main
-deploy/manual-deploy.sh remote deploy@your-vps --ref origin/main --dry-run   # preview only
-```
-
-Useful options: `--web-root DIR`, `--dry-run`, and the environment variables `SITE_URL`,
-`SSH_OPTS="-p 2222"`, `BUILD_DIR` and `FNM_PATH`. Like the hook, the script loads fnm and runs
-`fnm use` with the repo's `.node-version`. In `remote` mode the build runs on your workstation,
-so fnm with Node 26 must be installed there.
-
-**Fully by hand**, if you prefer not to use the script:
-
-```bash
-git clone --branch main <repo-url> /tmp/docs-build && cd /tmp/docs-build
-export PATH="$HOME/.local/share/fnm:$PATH" && eval "$(fnm env --use-on-cd)"
-fnm use && node -v                      # v26.x, from .node-version
-npm ci && npm run build
-test -f dist/index.html && rsync -a --delete --chmod=D755,F644 dist/ /srv/docs/
-```
-
-To re-run the hook itself for the current `main` (for example after changing `PATH`), feed it a
-fake push line from inside the bare repo:
-
-```bash
-cd /home/deploy/docs.git
-echo "0000000000000000000000000000000000000000 $(git rev-parse main) refs/heads/main" \
-  | GIT_DIR=. hooks/post-receive
-```
-
-### Roll back to a previous audited commit
-
-First, find a good commit:
-
-```bash
-git log --first-parent --oneline origin/main       # one line per publish
-cat /var/lib/docs-build/DEPLOYED_REV               # (on the server) what is live now
-```
-
-**1. Preferred: revert through the normal workflow.** This keeps the audit trail intact.
-
-```bash
-git switch dev && git pull --ff-only
-git revert --no-edit <bad-commit>         # for a merge commit: git revert -m 1 <merge-commit>
-git push origin dev
-# open PR dev → main, review, merge → hook redeploys
-```
-
-**2. Emergency: put an old build live now, then fix `main`.** Republish a known-good commit
-without touching Git history:
-
-```bash
-deploy/manual-deploy.sh remote deploy@your-vps --ref <good-sha>
-# or on the server:
-deploy/manual-deploy.sh local --source /home/deploy/docs.git --ref <good-sha>
-```
-
-The next push to `main` deploys whatever `main` contains. Follow up with option 1 so `main`
-matches what is live.
-
-**3. Last resort: reset `main`.** Only do this if the bad commit must disappear from `main`
-(for example, leaked secrets). You have to allow force-pushes temporarily (Gitea branch
-protection, or `receive.denyNonFastForwards false` on a bare repo).
-
-```bash
-git switch main
-git reset --hard <good-sha>
-git push --force-with-lease origin main    # triggers a deploy of <good-sha>
-```
-
-Turn force-push protection back on afterwards, and rebase or reset `dev` onto the new `main`.

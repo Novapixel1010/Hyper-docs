@@ -1,54 +1,72 @@
-# Caddyfile — serve the static docs build from /srv/docs.
+# Caddyfile: serves the cookies docs site from /var/www/cookies.
 #
-# Install to /etc/caddy/Caddyfile (or `import` it from there), replace
-# docs.example.com with your domain, then:
-#   sudo caddy validate --config /etc/caddy/Caddyfile
-#   sudo systemctl reload caddy
+# The deploy hook rsyncs each build of `main` into /var/www/cookies on the
+# HOST. Caddy runs in Docker, so that path has to be mounted into the
+# container at the same path (see the compose example in README.md, "Caddy").
+# Every path below is a path INSIDE the Caddy container.
 #
-# Caddy obtains and renews HTTPS certificates automatically once the domain's
-# DNS points at this server and ports 80/443 are open.
-#
-# Only /srv/docs is served. The git repositories and /var/lib/docs-build live
-# elsewhere on disk and are therefore never reachable over HTTP.
+# After editing:
+#   docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile
+#   docker compose exec caddy caddy reload   --config /etc/caddy/Caddyfile
 
-docs.example.com {
-	root * /srv/docs
+# ---------------------------------------------------------------------------
+# Shared error-page snippet. Use it with `import error_handling` in any site.
+# It serves /var/www/custom-404/404.html, for example the hypernova-404 page
+# (https://github.com/Novapixel1010/hypernova-404); see README.md, "Optional:
+# hypernova-404 error page". Snippets must be defined before they are imported.
+# ---------------------------------------------------------------------------
+(error_handling) {
+	handle_errors {
+		@404 {
+			expression {err.status_code} == 404
+		}
+		handle @404 {
+			root * /var/www/custom-404
+			rewrite * /404.html
+			file_server
+		}
 
-	# Compress text responses (HTML, CSS, JS, JSON, SVG, ...).
-	encode zstd gzip
+		# 502 (upstream down) reuses the same page. To show a separate page,
+		# add /var/www/custom-404/502.html and rewrite to /502.html here.
+		@502 {
+			expression {err.status_code} == 502
+		}
+		handle @502 {
+			root * /var/www/custom-404
+			rewrite * /404.html
+			file_server
+		}
 
-	# Defence in depth: never serve dotfiles/dot-directories (.git, .env, ...)
-	# even if one ends up in the web root by mistake.
-	@hidden path_regexp hidden /\.
-	handle @hidden {
-		respond 404
+		# Fallback for any other error codes (500, 503, ...).
+		respond "{err.status_code} - {err.status_text}"
 	}
+}
 
-	# Fingerprinted assets produced by Astro never change -> cache for a year.
-	@immutable path /_astro/*
-	header @immutable Cache-Control "public, max-age=31536000, immutable"
+# cookie docs site
+cookies.hyperlk.com {
+	encode gzip
 
-	# HTML and everything else: always revalidate so deploys show up at once.
-	header ?Cache-Control "public, max-age=0, must-revalidate"
+	root * /var/www/cookies
 
-	header {
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		X-Frame-Options "SAMEORIGIN"
-		-Server
-	}
+	try_files {path} {path}.html
 
-	# Static files only. Astro emits /path/index.html, which file_server
-	# resolves for /path/ automatically.
 	file_server
 
-	# Starlight generates 404.html; use it for missing pages.
-	handle_errors 404 {
-		rewrite * /404.html
-		file_server
+	# Missing pages: the site's own 404 page (Starlight builds
+	# /var/www/cookies/404.html), so readers keep the docs header, sidebar
+	# and search.
+	handle_errors {
+		@404 {
+			expression {err.status_code} == 404
+		}
+		handle @404 {
+			rewrite * /404.html
+			file_server
+		}
+		respond "{err.status_code} - {err.status_text}"
 	}
 
-	log {
-		output file /var/log/caddy/docs.access.log
-	}
+	# To use the shared hypernova-404 page instead, delete the handle_errors
+	# block above and uncomment this line:
+	# import error_handling
 }
