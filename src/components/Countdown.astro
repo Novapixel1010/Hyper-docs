@@ -1,0 +1,154 @@
+---
+// src/components/Countdown.astro
+interface Props {
+  targetDate: string; // Format: "YYYY-MM-DDTHH:MM:SS"
+  eventLabel?: string;
+}
+
+const { targetDate, eventLabel = "Starts in" } = Astro.props;
+---
+
+<div class="countdown-wrapper">
+  <div class="countdown-pill" data-target={targetDate}>
+    <span class="live-dot" aria-hidden="true"></span>
+    <span class="pill-label">{eventLabel}</span>
+    <span class="pill-divider" aria-hidden="true">•</span>
+    <div class="pill-timer">
+      <span class="segment"><strong data-days>00</strong>d</span>
+      <span class="sep">:</span>
+      <span class="segment"><strong data-hours>00</strong>h</span>
+      <span class="sep">:</span>
+      <span class="segment"><strong data-minutes>00</strong>m</span>
+      <span class="sep">:</span>
+      <span class="segment"><strong data-seconds>00</strong>s</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  function initCountdowns() {
+    document.querySelectorAll('.countdown-pill').forEach((pill) => {
+      const targetStr = pill.getAttribute('data-target');
+      if (!targetStr) return;
+
+      const targetTime = new Date(targetStr).getTime();
+      const daysEl = pill.querySelector('[data-days]');
+      const hoursEl = pill.querySelector('[data-hours]');
+      const minsEl = pill.querySelector('[data-minutes]');
+      const secsEl = pill.querySelector('[data-seconds]');
+
+      const updateTimer = () => {
+        const now = Date.now();
+        const diff = targetTime - now;
+
+        if (diff <= 0) {
+          const label = pill.querySelector('.pill-label')?.textContent || 'Event';
+          pill.innerHTML = `<span class="pill-done">🎉 ${label} is live!</span>`;
+          return;
+        }
+
+        const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+        const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
+        const minutes = Math.floor((diff / 1000 / 60) % 60);
+        const seconds = Math.floor((diff / 1000) % 60);
+
+        if (daysEl) daysEl.textContent = String(days).padStart(2, '0');
+        if (hoursEl) hoursEl.textContent = String(hours).padStart(2, '0');
+        if (minsEl) minsEl.textContent = String(minutes).padStart(2, '0');
+        if (secsEl) secsEl.textContent = String(seconds).padStart(2, '0');
+      };
+
+      updateTimer();
+      setInterval(updateTimer, 1000);
+    });
+  }
+
+  initCountdowns();
+  document.addEventListener('astro:after-swap', initCountdowns);
+</script>
+
+<style>
+  .countdown-wrapper {
+    margin-top: 0.85rem;
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .countdown-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.9rem;
+    border-radius: 9999px;
+    background: var(--sl-color-bg-nav);
+    border: 1px solid var(--sl-color-hairline);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    font-size: 0.85rem;
+    line-height: 1;
+    transition: border-color 0.2s ease, transform 0.2s ease;
+  }
+
+  .countdown-pill:hover {
+    border-color: var(--sl-color-text-accent);
+  }
+
+  .live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: var(--sl-color-text-accent);
+    box-shadow: 0 0 0 0 var(--sl-color-text-accent);
+    animation: pulse 2s infinite;
+    flex-shrink: 0;
+  }
+
+  .pill-label {
+    font-weight: 600;
+    color: var(--sl-color-gray-2);
+    letter-spacing: 0.01em;
+  }
+
+  .pill-divider {
+    color: var(--sl-color-gray-4);
+    font-size: 0.75rem;
+  }
+
+  .pill-timer {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.2rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-text);
+  }
+
+  .segment strong {
+    font-weight: 700;
+    color: var(--sl-color-text-accent);
+  }
+
+  .sep {
+    color: var(--sl-color-gray-4);
+    font-weight: 600;
+    font-size: 0.8rem;
+  }
+
+  .pill-done {
+    font-weight: 700;
+    color: var(--sl-color-text-accent);
+  }
+
+  @keyframes pulse {
+    0% {
+      opacity: 1;
+      transform: scale(0.95);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(1.15);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(0.95);
+    }
+  }
+</style>
