@@ -4,9 +4,9 @@
 #
 # Install it in the bare repo on the production (Caddy) server:
 #   ~/repos/cookies.git/hooks/post-receive   (chmod +x)
-# Gitea's push mirror pushes `main` there, and this hook builds the site and
-# syncs it into /var/www/cookies. It also works as a Gitea repository hook if
-# Gitea ever runs natively on the same host as Caddy.
+# Forgejo's SSH push mirror pushes `main` there, and this hook builds the site and
+# syncs it into /var/www/cookies. It also works as a Gitea/Forgejo repository hook if
+# it ever runs natively on the same host as Caddy.
 #
 # Behaviour
 #   * Reads "<oldrev> <newrev> <refname>" lines from stdin.
