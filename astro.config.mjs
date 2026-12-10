@@ -53,13 +53,13 @@ export default defineConfig({
         {
           label: 'Start Here',
           items: [
-            { autogenerate: { directory: 'start-here' } },
+            { autogenerate: { directory: 'guides' } },
           ],
         },
         {
           label: 'Safety & Rules',
           items: [
-            { autogenerate: { directory: 'safety' } },
+            { autogenerate: { directory: 'operations' } },
           ],
         },
       ],
