@@ -3,6 +3,15 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import lucode from 'lucode-starlight';
 import { pluginEnvVars } from './src/lib/env-vars/expressive-code-plugin.mjs';
+import { siteVersionBadge } from './src/lib/site-version/vite-plugin.mjs';
+
+// Version badge shown next to the site title in the header.
+// Set `enabled: false` to hide it. `link` is optional (e.g. a changelog page).
+const siteVersion = {
+  enabled: true,
+  label: 'v0.1.0',
+  // link: '/changelog/',
+};
 
 // Set SITE_URL at build time (e.g. in the post-receive hook) to get correct
 // canonical URLs and sitemap entries. Falls back to a placeholder.
@@ -11,6 +20,9 @@ const site = process.env.SITE_URL ?? 'https://cookies.hyperlk.com';
 // https://astro.build/config
 export default defineConfig({
   site,
+  vite: {
+    plugins: [siteVersionBadge(siteVersion)],
+  },
   integrations: [
     starlight({
       title: 'Hyper Docs',

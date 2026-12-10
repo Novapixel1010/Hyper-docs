@@ -12,7 +12,7 @@ theme.
 
 Contents: [deployment](#how-deployment-works) comes first, followed by
 [installation and local development](#installation-and-local-development),
-[Environments](#environments-reader-specific-values-in-code-blocks) and the
+[version badge](#version-badge), [Environments](#environments-reader-specific-values-in-code-blocks) and the
 [repository layout](#repository-layout).
 
 ## How deployment works
@@ -449,6 +449,26 @@ npm run preview     # serve dist/ locally to check the production build
 > hook and `manual-deploy.sh` detect the lockfile and run `bun install --frozen-lockfile` /
 > `bun run build` (Node still comes from fnm, and `bun` must be on the hook's `PATH`).
 
+## Version badge
+
+A small version label (for example `v0.1.0`) can appear next to the site title in the header.
+Neither Starlight nor lucode-starlight has this option, so this repo adds it. Configure it at
+the top of `astro.config.mjs`:
+
+```js
+const siteVersion = {
+  enabled: true,          // false hides the badge; the header is then exactly the theme's
+  label: 'v0.1.0',        // the text shown; update it when you release
+  // link: '/changelog/', // optional: makes the badge a link, e.g. to release notes
+};
+```
+
+How it works: lucode-starlight's header imports its site title directly, so Starlight's
+`components.SiteTitle` override can't replace it. `src/lib/site-version/vite-plugin.mjs`
+redirects that one import to `src/components/SiteTitle.astro`, which renders the theme's own
+site title followed by the badge. When `enabled` is `false`, nothing is redirected. If a future
+theme update renames that file, the badge silently disappears and the site still builds.
+
 ## Environments: reader-specific values in code blocks
 
 Any Markdown page, including a plain `.md` file, can show an **Environments** bar where readers
@@ -508,8 +528,9 @@ Implementation:
 ├── package.json / package-lock.json  # npm; lockfile is committed for deterministic builds
 ├── public/                       # copied verbatim into dist/ (favicon, robots.txt, ...)
 ├── src/
-│   ├── components/               # MarkdownContent override + Environments bar
+│   ├── components/               # MarkdownContent override + Environments bar, SiteTitle + version badge
 │   ├── lib/env-vars/             # Environments: Expressive Code plugin, client script, token syntax
+│   ├── lib/site-version/         # Version badge: Vite plugin
 │   ├── content.config.ts         # docs collection: Lucode schema extension + envVars
 │   └── content/docs/
 │       ├── index.mdx             # landing page (splash)
