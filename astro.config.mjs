@@ -43,6 +43,10 @@ export default defineConfig({
         lucode({
           // We intentionally override MarkdownContent (see above).
           warnOverrides: false,
+          // Footer text (inline Markdown: **bold**, _italic_, [links](https://...)).
+          // Replaces the theme's attribution. The theme shows the footer on
+          // splash pages (home, 404); regular doc pages don't have one.
+          footerText: '© 2026 Hyper Docs · [cookies.hyperlk.com](https://cookies.hyperlk.com)',
           navLinks: [
             { label: 'Docs', link: '/guides/getting-started/' },
             { label: 'Operations', link: '/operations/deployment-and-auditing/' },

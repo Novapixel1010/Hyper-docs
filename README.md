@@ -12,7 +12,7 @@ theme.
 
 Contents: [deployment](#how-deployment-works) comes first, followed by
 [installation and local development](#installation-and-local-development),
-[version badge](#version-badge), [Environments](#environments-reader-specific-values-in-code-blocks) and the
+[footer](#footer), [version badge](#version-badge), [Environments](#environments-reader-specific-values-in-code-blocks) and the
 [repository layout](#repository-layout).
 
 ## How deployment works
@@ -448,6 +448,22 @@ npm run preview     # serve dist/ locally to check the production build
 > **Using Bun instead?** Run `bun install`, commit `bun.lock`, and delete `package-lock.json`. The
 > hook and `manual-deploy.sh` detect the lockfile and run `bun install --frozen-lockfile` /
 > `bun run build` (Node still comes from fnm, and `bun` must be on the hook's `PATH`).
+
+## Footer
+
+The footer text is set with lucode-starlight's `footerText` option in `astro.config.mjs`. It
+replaces the theme's default attribution, so no CSS is needed to hide it:
+
+```js
+lucode({
+  footerText: '© 2026 Hyper Docs · [cookies.hyperlk.com](https://cookies.hyperlk.com)',
+}),
+```
+
+- The value is **inline Markdown**: `**bold**`, `_italic_` and `[links](https://...)` work.
+- For several languages, pass an object keyed by locale: `{ en: '...', es: '...' }`.
+- The theme shows the footer on **splash pages** (the home page and the 404 page). Regular doc
+  pages have no site footer, only "Last updated" and previous/next links.
 
 ## Version badge
 
