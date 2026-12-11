@@ -113,13 +113,24 @@ target_rev=""
 while read -r _oldrev newrev refname; do
   if [[ "$refname" != "refs/heads/$DEPLOY_BRANCH" ]]; then
     log "Ignoring push to $refname (only refs/heads/$DEPLOY_BRANCH deploys)."
+    # Branch names are case-sensitive: `Main` is not `main`.
+    if [[ "${refname,,}" == "refs/heads/${DEPLOY_BRANCH,,}" ]]; then
+      log "WARNING: '${refname#refs/heads/}' differs from '$DEPLOY_BRANCH' only in letter case."
+      log "         Rename the branch to '$DEPLOY_BRANCH' in Forgejo, or set DEPLOY_BRANCH in this hook."
+    fi
     continue
   fi
   if [[ "$newrev" =~ ^0+$ ]]; then
     log "Branch $DEPLOY_BRANCH was deleted — nothing to deploy."
     continue
   fi
-  target_rev="$newrev"
+  # Guard against a bad hand-written stdin line (e.g. a branch name instead
+  # of a commit SHA when re-running the hook manually).
+  if ! git rev-parse --quiet --verify "$newrev^{commit}" >/dev/null; then
+    log "ERROR: '$newrev' is not a commit in this repository — nothing deployed."
+    exit 1
+  fi
+  target_rev="$(git rev-parse "$newrev^{commit}")"
 done
 
 if [[ -z "$target_rev" ]]; then

@@ -441,6 +441,10 @@ sudo journalctl -u ssh -u sshd --since "15 min ago" | grep -w git
 sudo -u git git -C /home/git/repos/cookies.git branch -v
 ```
 
+Branch names are case-sensitive: the hook deploys `main`, not `Main` or `master`. If the
+branch in Forgejo has a different name, rename it to `main` (Forgejo → repo → **Branches**, the
+rename button next to the branch), or set `DEPLOY_BRANCH` at the top of the hook.
+
 The hook only deploys when `main` **changes**. If the server already had the same `main`
 commit (for example from an earlier push), a sync changes nothing and nothing deploys. Run the
 hook by hand ([Re-run the deploy on the server](#re-run-the-deploy-on-the-server)).
@@ -502,19 +506,21 @@ To redeploy the current `main` without a new push (for example after fixing `PAT
 Caddy mount), run this on the production server:
 
 ```bash
-sudo -u git -H bash -c 'cd ~/repos/cookies.git && echo "0000000000000000000000000000000000000000 $(git rev-parse main) refs/heads/main" | GIT_DIR=. hooks/post-receive'
+sudo -u git -H bash -c 'cd ~/repos/cookies.git && echo "0000000000000000000000000000000000000000 $(git rev-parse --verify main) refs/heads/main" | GIT_DIR=. hooks/post-receive'
 ```
 
 - `cd ~/repos/cookies.git`: hooks expect to run inside the bare repo.
 - `echo "0000… <sha> refs/heads/main"`: a hook reads `<old commit> <new commit> <branch>` lines
   from Git. This fakes the line Git would send when `main` moves to `<sha>`.
-  `$(git rev-parse main)` is the commit `main` points to now.
+  `$(git rev-parse --verify main)` is the commit `main` points to now. If it prints
+  `fatal: Needed a single revision`, the server has no branch called `main` (check the exact
+  name, including capitals, with `branch -v`).
 - `GIT_DIR=. hooks/post-receive`: run the hook as if Git had started it.
 
 The output shows on screen and is also added to `deploy.log`.
 
 To deploy **any other commit** that is in the bare repo, for example to roll back, replace
-`$(git rev-parse main)` with that commit's SHA.
+`$(git rev-parse --verify main)` with that commit's SHA.
 
 ### Deploy with `deploy/manual-deploy.sh`
 
