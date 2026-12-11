@@ -5,8 +5,8 @@ Documentation site for **https://cookies.hyperlk.com**, built with
 [`lucode-starlight`](https://lucas-labs.github.io/lucode-starlight-theme/guides/getting-started/)
 theme.
 
-- **Workflow:** work on `dev`, review a pull request in Gitea, then merge to `main`.
-- **Deployment:** Gitea push-mirrors to a bare repo on the production server. Its `post-receive`
+- **Workflow:** work on `dev`, review a pull request in Forgejo, then merge to `main`.
+- **Deployment:** Forgejo push-mirrors to a bare repo on the production server. Its `post-receive`
   hook builds every change to `main` and syncs `dist/` into `/var/www/cookies`.
 - **Hosting:** Caddy (Docker) serves `/var/www/cookies`.
 
@@ -18,7 +18,7 @@ Contents: [deployment](#how-deployment-works) comes first, followed by
 ## How deployment works
 
 ```text
- your machine            Gitea server (Docker)            production server (Caddy host)
+ your machine            Forgejo server (Docker)            production server (Caddy host)
  ────────────            ─────────────────────            ──────────────────────────────
  git push dev  ────────▶ dev branch, review PR
                          merge PR dev → main
@@ -34,10 +34,10 @@ Contents: [deployment](#how-deployment-works) comes first, followed by
                                                          https://cookies.hyperlk.com
 ```
 
-- **Gitea** (running in Docker) is where you push `dev`, review pull requests and merge into
-  `main`. Gitea itself never builds anything, so its container needs no Node, no rsync and no
+- **Forgejo** (running in Docker) is where you push `dev`, review pull requests and merge into
+  `main`. Forgejo itself never builds anything, so its container needs no Node, no rsync and no
   custom hooks.
-- A Gitea **push mirror** copies every change to a **bare repository** on the production server.
+- A Forgejo **push mirror** copies every change to a **bare repository** on the production server.
 - That repo's **`post-receive` hook** deploys only when `main` changes. It ignores `dev`, feature
   branches and tags. It builds the exact pushed commit with the Node version from
   `.node-version` and installs dependencies strictly from `package-lock.json`. It then copies
@@ -51,8 +51,8 @@ Contents: [deployment](#how-deployment-works) comes first, followed by
 
 | Machine | Needs | Why |
 | --- | --- | --- |
-| **Your machine** (local development) | `git`, fnm + Node 26 | Clone, edit, `npm run dev` / `npm run build`, push to Gitea. |
-| **Gitea server** | Gitea (Docker) with SSH access to the production server | Hosts the repo, PRs and branch protection, and runs the push mirror. `git` on the host is only needed if you clone the repo there yourself. The deploy doesn't use it. |
+| **Your machine** (local development) | `git`, fnm + Node 26 | Clone, edit, `npm run dev` / `npm run build`, push to Forgejo. |
+| **Forgejo server** | Forgejo (Docker) with SSH access to the production server | Hosts the repo, PRs and branch protection, and runs the push mirror. `git` on the host is only needed if you clone the repo there yourself. The deploy doesn't use it. |
 | **Production server** (Caddy host) | `git`, `rsync`, `flock` (`util-linux`), `curl` + `unzip` (for the fnm installer), fnm + Node 26 for your login user | Holds the bare repo. The hook clones, builds and syncs here. |
 | **Caddy container** | `/var/www/cookies` mounted at the same path | Only serves files. It needs no `git` and no Node. |
 
@@ -66,7 +66,7 @@ Everything you need to change is listed here. Everything else works with its def
 
 | Setting | Where | Value |
 | --- | --- | --- |
-| Production SSH login | Gitea push mirror URL, `manual-deploy.sh remote` | `you@caddy.example.com`: replace `you` with your login user and the host with your server |
+| Production SSH login | Forgejo push mirror URL, `manual-deploy.sh remote` | `you@caddy.example.com`: replace `you` with your login user and the host with your server |
 | Bare repo path | Production server, push mirror URL | `/home/you/repos/cookies.git` (`~/repos/cookies.git`) |
 | `WEB_ROOT` | Top of `deploy/post-receive` | `/var/www/cookies` (default) |
 | `SITE_URL` | Top of `deploy/post-receive` | `https://cookies.hyperlk.com` (default; used for canonical URLs and the sitemap) |
@@ -75,8 +75,8 @@ Everything you need to change is listed here. Everything else works with its def
 | `DEPLOY_BRANCH` | Top of `deploy/post-receive` | `main` (default) |
 | Caddy volume | Caddy's `docker-compose.yml` | `/var/www:/var/www:ro` |
 | Caddyfile | Caddy's config directory | `deploy/Caddyfile` (site block + `error_handling` snippet) |
-| Push mirror | Gitea → repo → Settings → Repository → Mirror Settings | URL above, SSH authentication, **Sync when commits are pushed** |
-| Branch protection | Gitea → repo → Settings → Branches | Protect `main` (see [Protect `main`](#protect-main)) |
+| Push mirror | Forgejo → repo → Settings → Repository → Mirror Settings | URL above, SSH authentication, **Sync when commits are pushed** |
+| Branch protection | Forgejo → repo → Settings → Branches | Protect `main` (see [Protect `main`](#protect-main)) |
 
 ## 1. Set up the production server
 
@@ -132,8 +132,8 @@ The hook that runs is this server copy, not the one in the repo. Copy it again w
 change `deploy/post-receive`.
 
 Don't set `receive.denyDeletes` or `receive.denyNonFastForwards` on this repo. The push mirror
-copies every branch change from Gitea, including deleted and rebased feature branches, and
-those settings would make it fail. `main` is protected in Gitea instead.
+copies every branch change from Forgejo, including deleted and rebased feature branches, and
+those settings would make it fail. `main` is protected in Forgejo instead.
 
 ### 1.5 Check the hook's environment
 
@@ -238,37 +238,59 @@ uncomment `import error_handling`, and reload Caddy. Your snippet also serves th
 To show a separate page, add `/var/www/custom-404/502.html` and change that `rewrite` to
 `/502.html`.
 
-## 3. Connect Gitea with a push mirror
+## 3. Connect Forgejo with a push mirror
 
-The push mirror delivers `main` from Gitea to the production bare repo, so merging a pull
+The push mirror delivers `main` from Forgejo to the production bare repo, so merging a pull
 request into `main` deploys the site.
 
-1. In Gitea, open the repo and go to **Settings → Repository → Mirror Settings → Push Mirror**.
-2. **Git Remote Repository URL**: `ssh://you@caddy.example.com/home/you/repos/cookies.git`. Add
-   `:PORT` after the host if SSH doesn't use port 22.
-3. Tick **Use SSH authentication**. Gitea generates a key pair for this mirror.
+> **Forgejo, not Gitea.** A push mirror over **SSH** (key-based, no password) needs
+> [Forgejo](https://forgejo.org), the community fork of Gitea. It looks and works almost the
+> same, and can import your repos from Gitea. Gitea's push mirror only accepts `http(s)://` or
+> `git://` URLs with a username and password. It fails with *"Only http(s):// or git://
+> locations can be used for mirroring"*, and it can't work with a production server that only
+> allows SSH keys.
+
+1. In Forgejo, open the repo and go to **Settings → Repository → Mirror Settings**.
+2. **Git Remote Repository URL**: `ssh://you@caddy.example.com/home/you/repos/cookies.git`.
+   Replace `you` (in both places) and the host with your real login user and server. Add
+   `:PORT` after the host if SSH doesn't use port 22. Enter the real values only in Forgejo, and
+   don't commit them to this public repo.
+3. Choose **SSH authentication** and leave **Username** and **Password** empty. Forgejo
+   generates an Ed25519 key pair for this mirror. The option only appears if Forgejo can find an
+   `ssh` executable; the official Forgejo Docker image includes one.
 4. Tick **Sync when commits are pushed**. Keep a **Mirror Interval** (for example `8h`) as a
    safety net.
-5. Click **Add Push Mirror**, then **Copy public key** on the new mirror.
+5. Click **Add Push Mirror**, then copy the new mirror's **public key**.
 6. On the production server, add that key to `~/.ssh/authorized_keys` for your login user,
    restricted to Git so the key can't open a shell:
 
    ```text
-   restrict,command="git-shell -c \"$SSH_ORIGINAL_COMMAND\"" ssh-ed25519 AAAA... gitea-push-mirror
+   restrict,command="git-shell -c \"$SSH_ORIGINAL_COMMAND\"" ssh-ed25519 AAAA... forgejo-push-mirror
    ```
 
-7. Back in Gitea, click **Synchronize now**. Check that **Last update** shows a time and no
+7. Back in Forgejo, click **Synchronize now**. Check that **Last update** shows a time and no
    error.
 
-The push mirror runs inside the Gitea container, so the container must be able to reach the
-production server on its SSH port. Nothing else needs to be installed in Gitea.
+The push mirror runs inside the Forgejo container, so the container must be able to reach the
+production server on its SSH port. Nothing else needs to be installed in Forgejo.
 
-Gitea pushes **all** branches. The hook prints `Ignoring push to refs/heads/dev` for anything
+If Forgejo reports *"You cannot import from disallowed hosts"*, first check that the URL has
+your real host and not the placeholder. If the production server is on your local network
+(a LAN or Tailscale address), allow it in Forgejo's `app.ini` and restart Forgejo:
+
+```ini
+[migrations]
+ALLOW_LOCALNETWORKS = true
+```
+
+In Docker, set the environment variable `FORGEJO__migrations__ALLOW_LOCALNETWORKS=true` instead.
+
+Forgejo pushes **all** branches. The hook prints `Ignoring push to refs/heads/dev` for anything
 that isn't `main`.
 
 ## 4. First deploy and checks
 
-1. Push `main` to Gitea, or merge a pull request into it, and wait for the mirror to sync.
+1. Push `main` to Forgejo, or merge a pull request into it, and wait for the mirror to sync.
 2. On the production server, watch the deploy:
 
    ```bash
@@ -278,20 +300,20 @@ that isn't `main`.
    A good run ends with `=== deployed <sha> in <n>s ===`.
 3. Open `https://cookies.hyperlk.com`. Also open a missing URL such as `/nope` to see the 404
    page.
-4. Check that the live commit matches `main` in Gitea:
+4. Check that the live commit matches `main` in Forgejo:
 
    ```bash
    cat ~/.cache/cookies-build/DEPLOYED_REV
    ```
 
-If nothing happens after a merge, look at the mirror's **Last update** and error in Gitea
+If nothing happens after a merge, look at the mirror's **Last update** and error in Forgejo
 first. If the push reached the server, the hook's output is in `deploy.log`.
 
 ## Git branch and audit workflow
 
 | Branch    | Purpose                                                       | Deploys? |
 | --------- | ------------------------------------------------------------- | -------- |
-| `main`    | Audited, published state of the docs. Protected in Gitea.     | Yes      |
+| `main`    | Audited, published state of the docs. Protected in Forgejo.     | Yes      |
 | `dev`     | Integration branch. All work lands here first.                | No       |
 | `feat/*`  | Optional short-lived branches off `dev` for larger changes.   | No       |
 
@@ -309,8 +331,8 @@ git push origin dev
 
 ### Review before publishing
 
-In Gitea, open a pull request **`dev` → `main`**. Review the *Files changed* tab, get a second
-approval if you have a reviewer, then merge. Gitea pushes the merge to production through the
+In Forgejo, open a pull request **`dev` → `main`**. Review the *Files changed* tab, get a second
+approval if you have a reviewer, then merge. Forgejo pushes the merge to production through the
 mirror, and the hook deploys it.
 
 To review locally first:
@@ -325,7 +347,7 @@ git diff origin/main...origin/dev           # the exact changes
 
 ### Protect `main`
 
-In Gitea, go to **Repository → Settings → Branches → Add branch protection rule** for `main`:
+In Forgejo, go to **Repository → Settings → Branches → Add branch protection rule** for `main`:
 
 - Turn off direct pushes, or whitelist only release managers.
 - Require at least one approval. Turn on *Block merge on rejected reviews* and *Dismiss stale
@@ -399,7 +421,7 @@ deploy/manual-deploy.sh remote you@caddy.example.com --ref <good-sha>
 The next change to `main` deploys whatever `main` contains, so follow up with option 1.
 
 **3. Last resort: reset `main`.** Only do this if the bad commit must disappear from `main`
-(for example, leaked secrets). Allow force-pushes on `main` in Gitea temporarily, then:
+(for example, leaked secrets). Allow force-pushes on `main` in Forgejo temporarily, then:
 
 ```bash
 git switch main
