@@ -41,13 +41,14 @@ Contents: [deployment](#how-deployment-works) comes first, followed by
   server. It logs in over SSH as a dedicated user named **`git`** (see
   [why `git`](#why-a-dedicated-git-user)).
 - That repo's **`post-receive` hook** runs as `git` and deploys only when `main` changes. It
-  ignores `dev`, feature branches and tags. It builds the exact pushed commit with the Node
+  ignores `dev`, feature branches and tags. Other branches can deploy other sites (see
+  [Deploy branches and multiple sites](#deploy-branches-and-multiple-sites)). It builds the exact pushed commit with the Node
   version from `.node-version` and installs dependencies strictly from `package-lock.json`. It
   then copies `dist/` into `/var/www/cookies` with `rsync -a --delete --delay-updates`.
 - **Caddy** (also in Docker) serves `/var/www/cookies`, which is bind-mounted into its container.
 - A failed build never touches the live site. Deploys run one at a time and are logged to
   `/home/git/.cache/cookies-build/deploy.log`. The live commit is recorded in
-  `/home/git/.cache/cookies-build/DEPLOYED_REV`.
+  `/home/git/.cache/cookies-build/DEPLOYED_REV.main` (one file per deploy branch).
 
 ### Why a dedicated `git` user
 
@@ -87,11 +88,9 @@ Everything you need to change is listed here. Everything else works with its def
 | Your admin login | Commands in these instructions | `you@caddy.example.com`: the account you SSH in with (has `sudo`) |
 | Deploy user | Production server | `git` (fixed: Forgejo always connects as `git`) |
 | Bare repo path | Production server, push mirror URL | `/home/git/repos/cookies.git` |
-| `WEB_ROOT` | Top of `deploy/post-receive` | `/var/www/cookies` (default), owned by `git` |
-| `SITE_URL` | Top of `deploy/post-receive` | `https://cookies.hyperlk.com` (default; used for canonical URLs and the sitemap) |
+| `DEPLOY_TARGETS` | Top of `deploy/post-receive` | Which branch deploys where. Default: `main` → `/var/www/cookies` → `https://cookies.hyperlk.com`. See [Deploy branches and multiple sites](#deploy-branches-and-multiple-sites) |
 | `BUILD_DIR` | Top of `deploy/post-receive` | `~/.cache/cookies-build` (default), which is `/home/git/.cache/cookies-build` |
 | `FNM_PATH` | Top of `deploy/post-receive` | `~/.local/share/fnm` (default), which is `/home/git/.local/share/fnm` |
-| `DEPLOY_BRANCH` | Top of `deploy/post-receive` | `main` (default) |
 | Caddy volume | Caddy's `docker-compose.yml` | `/var/www:/var/www:ro` |
 | Caddyfile | Caddy's config directory | `deploy/Caddyfile` (site block + `error_handling` snippet) |
 | Push mirror | Forgejo → repo → Settings → Repository → Mirror Settings | `ssh://caddy.example.com/home/git/repos/cookies.git`, SSH authentication, **Sync when commits are pushed** |
@@ -412,7 +411,7 @@ that isn't `main`.
 4. Check that the live commit matches `main` in Forgejo:
 
    ```bash
-   sudo cat /home/git/.cache/cookies-build/DEPLOYED_REV
+   sudo cat /home/git/.cache/cookies-build/DEPLOYED_REV.main
    ```
 
 ### If nothing deploys
@@ -442,8 +441,9 @@ sudo -u git git -C /home/git/repos/cookies.git branch -v
 ```
 
 Branch names are case-sensitive: the hook deploys `main`, not `Main` or `master`. If the
-branch in Forgejo has a different name, rename it to `main` (Forgejo → repo → **Branches**, the
-rename button next to the branch), or set `DEPLOY_BRANCH` at the top of the hook.
+branch in Forgejo has a different name, [rename it](#rename-a-branch) or change
+`DEPLOY_TARGETS` at the top of the hook. The hook logs a warning when a pushed branch differs
+from a deploy branch only by capital letters.
 
 The hook only deploys when `main` **changes**. If the server already had the same `main`
 commit (for example from an earlier push), a sync changes nothing and nothing deploys. Run the
@@ -451,6 +451,188 @@ hook by hand ([Re-run the deploy on the server](#re-run-the-deploy-on-the-server
 
 **3. Did the build fail?** The reason is at the end of `deploy.log`. The live site keeps the
 last good build.
+
+## Deploy branches and multiple sites
+
+The hook decides what to deploy from **`DEPLOY_TARGETS`**, near the top of
+`deploy/post-receive`. Each line connects one branch to one site:
+
+```bash
+DEPLOY_TARGETS="${DEPLOY_TARGETS:-
+main   /var/www/cookies   https://cookies.hyperlk.com
+}"
+```
+
+- **First column: the branch.** A push that changes this branch deploys this site. Names are
+  case-sensitive: `Main` is not `main`.
+- **Second column: the web root.** The built site is copied here. It must be owned by `git` and
+  be inside `/var/www`, which is mounted into the Caddy container.
+- **Third column: the public URL.** The build uses it for canonical links and the sitemap. It
+  overrides `site` in that branch's `astro.config.mjs`.
+
+Branches that aren't listed are pushed to the server too, but the hook ignores them. Lines
+starting with `#` are ignored.
+
+### Change which branch deploys
+
+1. Edit the branch name in `DEPLOY_TARGETS` in your checkout, commit it, and copy the hook to the
+   server again ([step 1.5](#15-create-the-bare-repository-and-install-the-hook)). The server
+   copy is the one that runs.
+2. Push the branch, or run the hook by hand for it
+   ([Re-run the deploy on the server](#re-run-the-deploy-on-the-server)).
+
+### Rename a branch
+
+Forgejo's web interface may refuse to rename a branch, for example the default branch or a
+protected one. The command line always works. Example: renaming `Main` to `main`.
+
+On your machine, in your checkout:
+
+```bash
+git fetch origin
+```
+
+```bash
+git branch -m Main main
+```
+
+```bash
+git push -u origin main
+```
+
+- `git fetch origin`: get the latest commits from Forgejo first.
+- `git branch -m Main main`: rename (`-m` = move) your local branch. Commits and history stay
+  the same.
+- `git push -u origin main`: create `main` on Forgejo with the same commits. `-u` makes your
+  local `main` track it, so later `git pull` and `git push` need no branch name.
+
+Then, in Forgejo:
+
+1. **Settings → Repository → Default Branch**: choose `main` and save. Forgejo won't delete the
+   default branch, so this has to come first.
+2. **Settings → Branches**: if a protection rule names the old branch, change it to the new
+   name.
+3. Open pull requests that target the old branch: edit each one and change its target branch.
+
+Back on your machine, delete the old branch on Forgejo:
+
+```bash
+git push origin --delete Main
+```
+
+The push mirror copies both changes to the server: the new branch arrives (and deploys if it is
+in `DEPLOY_TARGETS`), and the old one is deleted (the hook logs it and leaves the site online).
+If the renamed branch is a deploy branch, update `DEPLOY_TARGETS` **before** you push the new
+name.
+
+Anyone else with a clone runs:
+
+```bash
+git fetch --prune origin && git branch -m Main main && git branch -u origin/main main
+```
+
+- `--prune`: forget branches that were deleted on Forgejo (here `origin/Main`).
+- `git branch -u origin/main main`: make the local `main` track the new branch on Forgejo.
+
+### One repository, several sites
+
+You can keep several doc sites in this one repository, one branch each. For example:
+
+| Branch | Holds | Deploys to |
+| --- | --- | --- |
+| `main` | The template: shared components, deploy scripts, examples and setup docs. The source of truth. | Nothing, or a preview site |
+| `cookies` | The cookies docs | `/var/www/cookies` → `https://cookies.hyperlk.com` |
+| `tech-guide` | A tech guide | `/var/www/tech-guide` → `https://tech.example.com` |
+
+The hook config for that layout:
+
+```bash
+DEPLOY_TARGETS="${DEPLOY_TARGETS:-
+cookies      /var/www/cookies      https://cookies.hyperlk.com
+tech-guide   /var/www/tech-guide   https://tech.example.com
+}"
+```
+
+Every site branch starts as a copy of `main` and gets its own title, URL and pages. A push to
+`cookies` rebuilds only the cookies site, and a push to `main` deploys nothing. If one push
+changes several site branches, each is built in turn, and a failed build stops only that site.
+
+#### Add a site branch
+
+**1. Create the branch from `main`** on your machine:
+
+```bash
+git fetch origin && git switch -c tech-guide origin/main
+```
+
+- `git switch -c tech-guide origin/main`: create the branch `tech-guide` starting from the
+  latest `main` on Forgejo, and switch to it.
+
+**2. Make it its own site.** Keep these changes to the files that belong to one site, so that
+updates from `main` merge cleanly later:
+
+- `astro.config.mjs`: the `title`, `site` (the URL), `footerText`, `navLinks`, the sidebar and
+  `siteVersion`.
+- `src/content/docs/`: replace the pages with this site's pages.
+- `public/`: the favicon and other site-specific files.
+
+Check it locally with `npm run dev`, then commit and push:
+
+```bash
+git add -A && git commit -m "tech-guide: initial site" && git push -u origin tech-guide
+```
+
+**3. Prepare the server.** On the production server, create the web root, owned by `git`
+(see [step 1.4](#14-create-the-web-root) for what each part does):
+
+```bash
+sudo mkdir -p /var/www/tech-guide && sudo chown git:git /var/www/tech-guide
+```
+
+Add the branch to `DEPLOY_TARGETS` in `deploy/post-receive` on `main`, and copy the hook to the
+server again ([step 1.5](#15-create-the-bare-repository-and-install-the-hook)).
+
+**4. Add a Caddy site block** for the new address, the same as the cookies one with a different
+name and root, then validate and reload Caddy
+([section 2](#2-configure-caddy-docker)). The Docker mount already covers all of `/var/www`:
+
+```text
+tech.example.com {
+	encode gzip
+	root * /var/www/tech-guide
+	try_files {path} {path}.html
+	file_server
+	handle_errors {
+		@404 {
+			expression {err.status_code} == 404
+		}
+		handle @404 {
+			rewrite * /404.html
+			file_server
+		}
+		respond "{err.status_code} - {err.status_text}"
+	}
+}
+```
+
+Point the domain's DNS at the server so Caddy can get a certificate.
+
+**5. Protect the branch** in Forgejo (**Settings → Branches**), the same as `main`
+([Protect `main`](#protect-main)).
+
+**6. Deploy it.** Push to the branch, or run the hook by hand for it
+([Re-run the deploy on the server](#re-run-the-deploy-on-the-server)).
+
+#### Day-to-day with several sites
+
+- **Content for one site:** branch off that site's branch, then open a pull request back into
+  it. For example, `git switch -c cookies-new-page origin/cookies`, then a PR from
+  `cookies-new-page` into `cookies`. Merging deploys that site.
+- **Changes for every site** (components, theme, deploy scripts, examples): make them on `main`
+  through the usual `dev` → `main` pull request. Then bring them into each site with a pull
+  request **from `main` into the site branch**. Merging it redeploys that site.
+- **Roll back one site:** revert on its branch, or run the hook by hand with an older commit of
+  that branch. The other sites aren't affected.
 
 ## Git branch and audit workflow
 
@@ -519,6 +701,10 @@ sudo -u git -H bash -c 'cd ~/repos/cookies.git && echo "000000000000000000000000
 
 The output shows on screen and is also added to `deploy.log`.
 
+To redeploy **another deploy branch**, replace `main` with its name in both places, for
+example `$(git rev-parse --verify cookies) refs/heads/cookies`. The branch must be listed in
+`DEPLOY_TARGETS`; the hook uses that line's web root and URL.
+
 To deploy **any other commit** that is in the bare repo, for example to roll back, replace
 `$(git rev-parse --verify main)` with that commit's SHA.
 
@@ -542,6 +728,12 @@ sudo -u git -H bash -c 'cd ~ && bash manual-deploy.sh local --source ~/repos/coo
 The first command saves the script from `main` into `/home/git/manual-deploy.sh`; the second
 runs it. Add `--dry-run` to see what would change without publishing.
 
+For another site branch, give its branch, web root and URL, for example:
+
+```bash
+sudo -u git -H bash -c 'cd ~ && SITE_URL=https://tech.example.com bash manual-deploy.sh local --source ~/repos/cookies.git --ref tech-guide --web-root /var/www/tech-guide'
+```
+
 **From your machine over SSH** (`remote USER@HOST`): this builds locally and rsyncs `dist/` to
 the server, so it needs an SSH login that can write to `/var/www/cookies`. With this setup only
 `git` can, and `git` only accepts Git commands, so use the server commands above instead.
@@ -557,7 +749,8 @@ First, find a good commit:
 git log --first-parent --oneline origin/main       # one line per publish
 ```
 
-On the server, `sudo cat /home/git/.cache/cookies-build/DEPLOYED_REV` shows what is live now.
+On the server, `sudo cat /home/git/.cache/cookies-build/DEPLOYED_REV.main` shows what is live
+now (use the branch name for other sites, for example `DEPLOYED_REV.cookies`).
 
 **1. Preferred: revert through the normal workflow.** This keeps the audit trail intact.
 

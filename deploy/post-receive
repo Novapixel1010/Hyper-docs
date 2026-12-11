@@ -1,28 +1,30 @@
 #!/usr/bin/env bash
 # =============================================================================
-# post-receive — build & deploy the docs site when `main` is pushed.
+# post-receive — build & deploy docs sites when their branches are pushed.
 #
 # Install it in the bare repo on the production (Caddy) server, owned by the
 # dedicated `git` user (Forgejo's SSH push mirror always connects as `git`):
 #   /home/git/repos/cookies.git/hooks/post-receive   (owner git, mode 755)
-# Forgejo's push mirror pushes every branch there; this hook builds `main` and
-# syncs it into /var/www/cookies. See README.md, "1. Set up the production server". It also works as a Gitea/Forgejo repository hook if
-# it ever runs natively on the same host as Caddy.
+# Forgejo's push mirror pushes every branch there. Each branch listed in
+# DEPLOY_TARGETS below is built and synced into its own web root; every other
+# branch is ignored. See README.md, "1. Set up the production server" and
+# "Deploy branches and multiple sites".
 #
 # Behaviour
 #   * Reads "<oldrev> <newrev> <refname>" lines from stdin.
-#   * Deploys ONLY for refs/heads/main. Pushes to dev / feature branches / tags
-#     are acknowledged and ignored.
-#   * Branch deletions (newrev = 000…0) are ignored.
-#   * Clones the exact pushed commit ($newrev) into a fresh build directory,
-#     installs dependencies strictly from the committed lockfile, runs the
-#     production build, then syncs dist/ into the Caddy web root with
-#     `rsync -a --delete --delay-updates` (new files are moved into place at
-#     the end of the transfer, so visitors never see a half-copied site).
+#   * Deploys only branches listed in DEPLOY_TARGETS. Pushes to other branches
+#     and tags are logged and ignored.
+#   * Branch deletions (newrev = 000…0) are ignored; the site stays online.
+#   * For each target: clones the exact pushed commit into a fresh build
+#     directory, installs dependencies strictly from the committed lockfile,
+#     runs the production build, then syncs dist/ into the target's web root
+#     with `rsync -a --delete --delay-updates` (new files are moved into place
+#     at the end of the transfer, so visitors never see a half-copied site).
 #   * Idempotent: re-pushing / re-running for the same commit rebuilds the same
 #     output and leaves the web root identical. A lock prevents two deploys
 #     from running at once.
-#   * A failed build never touches the live site.
+#   * A failed build never touches that site. If one push updates several
+#     targets, a failure in one doesn't stop the others.
 #
 # Note: a post-receive hook cannot reject a push — the commit is already
 # stored when this runs. A failure here shows up as "remote: ..." output in
@@ -36,23 +38,26 @@ set -Eeuo pipefail
 # Every value can also be overridden from the environment of the hook process.
 # ---------------------------------------------------------------------------
 
-# Branch that triggers a deploy.
-DEPLOY_BRANCH="${DEPLOY_BRANCH:-main}"
+# Which branch deploys where. One site per line:
+#
+#   <branch>   <web root on this server>   <public URL of that site>
+#
+# Branch names are case-sensitive (`Main` is not `main`). Each web root must be
+# owned by `git` and mounted into the Caddy container, and each URL needs its
+# own site block in the Caddyfile. Lines starting with # are ignored.
+# Example with two sites built from two branches:
+#   cookies      /var/www/cookies      https://cookies.hyperlk.com
+#   tech-guide   /var/www/tech-guide   https://tech.example.com
+DEPLOY_TARGETS="${DEPLOY_TARGETS:-
+main   /var/www/cookies   https://cookies.hyperlk.com
+}"
 
-# Scratch area for builds (checkout, node_modules, npm cache, log, lock).
+# Scratch area for builds (checkouts, node_modules, npm cache, log, lock).
 # Must be writable by the user the hook runs as: `git`, which owns the bare
 # repo (so the default is /home/git/.cache/cookies-build).
 BUILD_DIR="${BUILD_DIR:-${HOME:-/nonexistent}/.cache/cookies-build}"
 
-# Caddy's web root on the HOST. Must be writable by the hook user (`git`). Caddy runs
-# in Docker, so this directory must be mounted into the Caddy container (the
-# deploy/Caddyfile expects it at the same path, /var/www/cookies).
-WEB_ROOT="${WEB_ROOT:-/var/www/cookies}"
-
-# Public URL of the site (used by Astro for canonical URLs / sitemap).
-export SITE_URL="${SITE_URL:-https://cookies.hyperlk.com}"
-
-# Log file (appended). Falls back to the build dir if not writable.
+# Log file (appended). Falls back to /dev/null if not writable.
 LOG_FILE="${LOG_FILE:-$BUILD_DIR/deploy.log}"
 
 # Node.js via fnm (Fast Node Manager).
@@ -61,7 +66,7 @@ LOG_FILE="${LOG_FILE:-$BUILD_DIR/deploy.log}"
 #   sudo -u git -H bash -c 'curl -fsSL https://fnm.vercel.app/install | bash -s -- --skip-shell'
 #   sudo -u git -H bash -c 'export PATH="$HOME/.local/share/fnm:$PATH"; fnm install 26 && fnm default 26'
 # The hook loads fnm from FNM_PATH, then runs `fnm use` inside the checkout, so
-# the version pinned in the repo's .node-version is what builds the site.
+# the version pinned in the branch's .node-version is what builds the site.
 # If the hook user's HOME is not set correctly, use an absolute path here,
 # e.g. FNM_PATH=/home/git/.local/share/fnm
 FNM_PATH="${FNM_PATH:-${HOME:-/nonexistent}/.local/share/fnm}"
@@ -94,6 +99,19 @@ load_fnm() {
   set -u
 }
 
+# Parse DEPLOY_TARGETS into branch → web root / URL.
+declare -A TARGET_ROOT=() TARGET_URL=()
+while read -r t_branch t_root t_url t_extra; do
+  [[ -z "$t_branch" || "$t_branch" == \#* ]] && continue
+  if [[ -z "$t_url" || -n "$t_extra" ]]; then
+    log "ERROR: bad DEPLOY_TARGETS line: '$t_branch $t_root $t_url $t_extra'"
+    log "       Expected: <branch> <web root> <site URL>"
+    exit 1
+  fi
+  TARGET_ROOT[$t_branch]="$t_root"
+  TARGET_URL[$t_branch]="$t_url"
+done <<< "$DEPLOY_TARGETS"
+
 # The hook runs inside the bare repository (cwd = repo, GIT_DIR usually set).
 REPO_DIR="$(cd "${GIT_DIR:-.}" && pwd -P)"
 
@@ -107,21 +125,25 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 
 log "--- $(date -Is) push received by $(id -un) in $REPO_DIR"
 
-# Collect the commit to deploy. If several updates for main arrive in one push
-# (unusual), the last one wins.
-target_rev=""
+# Collect the commits to deploy, one per target branch. If the same branch
+# appears twice in one push (unusual), the last update wins.
+declare -A DEPLOY_REV=()
+deploy_order=()
 while read -r _oldrev newrev refname; do
-  if [[ "$refname" != "refs/heads/$DEPLOY_BRANCH" ]]; then
-    log "Ignoring push to $refname (only refs/heads/$DEPLOY_BRANCH deploys)."
+  branch="${refname#refs/heads/}"
+  if [[ "$refname" != refs/heads/* || -z "${TARGET_ROOT[$branch]+set}" ]]; then
+    log "Ignoring push to $refname (not listed in DEPLOY_TARGETS)."
     # Branch names are case-sensitive: `Main` is not `main`.
-    if [[ "${refname,,}" == "refs/heads/${DEPLOY_BRANCH,,}" ]]; then
-      log "WARNING: '${refname#refs/heads/}' differs from '$DEPLOY_BRANCH' only in letter case."
-      log "         Rename the branch to '$DEPLOY_BRANCH' in Forgejo, or set DEPLOY_BRANCH in this hook."
-    fi
+    for t in "${!TARGET_ROOT[@]}"; do
+      if [[ "${refname,,}" == "refs/heads/${t,,}" ]]; then
+        log "WARNING: '$branch' differs from '$t' only in letter case."
+        log "         Rename the branch to '$t', or change DEPLOY_TARGETS in this hook."
+      fi
+    done
     continue
   fi
   if [[ "$newrev" =~ ^0+$ ]]; then
-    log "Branch $DEPLOY_BRANCH was deleted — nothing to deploy."
+    log "Branch $branch was deleted — nothing to deploy; its site stays as it is."
     continue
   fi
   # Guard against a bad hand-written stdin line (e.g. a branch name instead
@@ -130,11 +152,12 @@ while read -r _oldrev newrev refname; do
     log "ERROR: '$newrev' is not a commit in this repository — nothing deployed."
     exit 1
   fi
-  target_rev="$(git rev-parse "$newrev^{commit}")"
+  if [[ -z "${DEPLOY_REV[$branch]+set}" ]]; then deploy_order+=("$branch"); fi
+  DEPLOY_REV[$branch]="$(git rev-parse "$newrev^{commit}")"
 done
 
-if [[ -z "$target_rev" ]]; then
-  log "No change to $DEPLOY_BRANCH in this push — nothing to deploy."
+if (( ${#deploy_order[@]} == 0 )); then
+  log "No deploy branch changed in this push — nothing to deploy."
   exit 0
 fi
 
@@ -143,84 +166,107 @@ fi
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY \
       GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE
 
-phase="build"
-trap 'rc=$?; if [[ $phase == build ]]; then log "DEPLOY FAILED (exit $rc) — live site NOT changed. Log: $LOG_FILE"; else log "DEPLOY FAILED during sync (exit $rc) — re-run the deploy. Log: $LOG_FILE"; fi' ERR
-
 # One deploy at a time. A second push waits for the first to finish.
 exec 9>"$BUILD_DIR/.deploy.lock"
 flock 9
-
-started=$(date +%s)
-short_rev="${target_rev:0:12}"
-log "=== $(date -Is) deploying $DEPLOY_BRANCH @ $short_rev from $REPO_DIR ==="
 
 for cmd in git rsync flock; do
   command -v "$cmd" >/dev/null || { log "ERROR: '$cmd' not found in PATH ($PATH)"; exit 1; }
 done
 load_fnm
 
-WORKTREE="$BUILD_DIR/worktree"
+# Builds one branch and syncs it to its web root. Runs in a subshell, so a
+# failure stops only this site's deploy.
+deploy_one() {
+  local branch="$1" target_rev="$2"
+  local web_root="${TARGET_ROOT[$branch]}"
+  local safe_name="${branch//\//-}"
+  local worktree="$BUILD_DIR/worktree-$safe_name"
+  local short_rev="${target_rev:0:12}" started
+  phase=build
+  started=$(date +%s)
+  export SITE_URL="${TARGET_URL[$branch]}"
 
-# 1) Fresh checkout of the exact commit. A local clone hardlinks objects, so it
-#    is fast, and it keeps history so Starlight's "Last updated" dates work.
-rm -rf "$WORKTREE"
-git clone --quiet --no-checkout "$REPO_DIR" "$WORKTREE"
-git -C "$WORKTREE" -c advice.detachedHead=false checkout --quiet --force "$target_rev"
-log "Checked out $(git -C "$WORKTREE" log -1 --format='%h %s (%an)')"
+  trap 'rc=$?; if [[ $phase == build ]]; then log "DEPLOY FAILED for $branch (exit $rc) — $web_root NOT changed. Log: $LOG_FILE"; else log "DEPLOY FAILED for $branch during sync (exit $rc) — re-run the deploy. Log: $LOG_FILE"; fi' ERR
 
-cd "$WORKTREE"
+  log "=== $(date -Is) deploying $branch @ $short_rev to $web_root ($SITE_URL) ==="
 
-# 2) Activate the Node version pinned in the checkout (.node-version).
-#    --install-if-missing downloads it from nodejs.org the first time a new
-#    version is pinned, so bumping .node-version needs no server change.
-if [[ ! -f .node-version ]]; then
-  log "ERROR: .node-version missing in $short_rev — refusing to guess the Node version."
+  # 1) Fresh checkout of the exact commit. A local clone hardlinks objects, so
+  #    it is fast, and it keeps history so Starlight's "Last updated" dates work.
+  rm -rf "$worktree"
+  git clone --quiet --no-checkout "$REPO_DIR" "$worktree"
+  git -C "$worktree" -c advice.detachedHead=false checkout --quiet --force "$target_rev"
+  log "Checked out $(git -C "$worktree" log -1 --format='%h %s (%an)')"
+
+  cd "$worktree"
+
+  # 2) Activate the Node version pinned in the checkout (.node-version).
+  #    --install-if-missing downloads it from nodejs.org the first time a new
+  #    version is pinned, so bumping .node-version needs no server change.
+  if [[ ! -f .node-version ]]; then
+    log "ERROR: .node-version missing in $short_rev — refusing to guess the Node version."
+    false
+  fi
+  log "Activating Node $(<.node-version) from .node-version with fnm"
+  fnm use --install-if-missing
+  log "Using node $(node -v), npm $(npm -v) ($(command -v node))"
+
+  # 3) Clean, lockfile-exact install. Picks the tool matching the lockfile.
+  local build_cmd
+  if [[ -f bun.lock || -f bun.lockb ]]; then
+    command -v bun >/dev/null || { log "ERROR: bun.lock present but 'bun' not in PATH"; false; }
+    log "Installing dependencies: bun install --frozen-lockfile"
+    bun install --frozen-lockfile
+    build_cmd=(bun run build)
+  elif [[ -f pnpm-lock.yaml ]]; then
+    command -v pnpm >/dev/null || { log "ERROR: pnpm-lock.yaml present but 'pnpm' not in PATH"; false; }
+    log "Installing dependencies: pnpm install --frozen-lockfile"
+    pnpm install --frozen-lockfile
+    build_cmd=(pnpm run build)
+  elif [[ -f package-lock.json ]]; then
+    log "Installing dependencies: npm ci"
+    npm ci --no-audit --no-fund --cache "$BUILD_DIR/.npm-cache"
+    build_cmd=(npm run build)
+  else
+    log "ERROR: no lockfile committed — refusing a non-deterministic build."
+    false
+  fi
+
+  # 4) Production build.
+  log "Building: ${build_cmd[*]}"
+  NODE_ENV=production "${build_cmd[@]}"
+
+  # 5) Sanity check before touching the live site.
+  if [[ ! -f dist/index.html ]]; then
+    log "ERROR: dist/index.html missing after build — live site left untouched."
+    false
+  fi
+
+  # 6) Publish. Trailing slashes matter: copy the CONTENTS of dist/ into the
+  #    web root. --delete removes files that no longer exist in the build;
+  #    --delay-updates swaps updated files in at the very end.
+  phase=sync
+  mkdir -p "$web_root"
+  log "Syncing dist/ -> $web_root"
+  rsync -a --delete --delay-updates --chmod="$RSYNC_CHMOD" dist/ "$web_root/"
+
+  # Record what is live (handy for audits and rollbacks).
+  printf '%s\n' "$target_rev" > "$BUILD_DIR/DEPLOYED_REV.$safe_name"
+
+  log "=== deployed $branch @ $short_rev in $(( $(date +%s) - started ))s ==="
+}
+
+failed=()
+for branch in "${deploy_order[@]}"; do
+  # `set -e` is ignored inside `( ... ) || ...`, so capture the status this way.
+  set +e
+  ( set -Eeuo pipefail; deploy_one "$branch" "${DEPLOY_REV[$branch]}" )
+  rc=$?
+  set -e
+  (( rc == 0 )) || failed+=("$branch")
+done
+
+if (( ${#failed[@]} )); then
+  log "Failed: ${failed[*]}. Those sites keep their last good build."
   exit 1
 fi
-log "Activating Node $(<.node-version) from .node-version with fnm"
-fnm use --install-if-missing
-log "Using node $(node -v), npm $(npm -v) ($(command -v node))"
-
-# 3) Clean, lockfile-exact install. Picks the tool matching the committed lockfile.
-if [[ -f bun.lock || -f bun.lockb ]]; then
-  command -v bun >/dev/null || { log "ERROR: bun.lock present but 'bun' not in PATH"; exit 1; }
-  log "Installing dependencies: bun install --frozen-lockfile"
-  bun install --frozen-lockfile
-  build_cmd=(bun run build)
-elif [[ -f pnpm-lock.yaml ]]; then
-  command -v pnpm >/dev/null || { log "ERROR: pnpm-lock.yaml present but 'pnpm' not in PATH"; exit 1; }
-  log "Installing dependencies: pnpm install --frozen-lockfile"
-  pnpm install --frozen-lockfile
-  build_cmd=(pnpm run build)
-elif [[ -f package-lock.json ]]; then
-  command -v npm >/dev/null || { log "ERROR: package-lock.json present but 'npm' not in PATH"; exit 1; }
-  log "Installing dependencies: npm ci"
-  npm ci --no-audit --no-fund --cache "$BUILD_DIR/.npm-cache"
-  build_cmd=(npm run build)
-else
-  log "ERROR: no lockfile committed — refusing a non-deterministic build."
-  exit 1
-fi
-
-# 4) Production build.
-log "Building: ${build_cmd[*]}"
-NODE_ENV=production "${build_cmd[@]}"
-
-# 5) Sanity check before touching the live site.
-if [[ ! -f dist/index.html ]]; then
-  log "ERROR: dist/index.html missing after build — live site left untouched."
-  exit 1
-fi
-
-# 6) Publish. Trailing slashes matter: copy the CONTENTS of dist/ into WEB_ROOT.
-#    --delete removes files that no longer exist in the build;
-#    --delay-updates swaps updated files in at the very end.
-phase="sync"
-mkdir -p "$WEB_ROOT"
-log "Syncing dist/ -> $WEB_ROOT"
-rsync -a --delete --delay-updates --chmod="$RSYNC_CHMOD" dist/ "$WEB_ROOT/"
-
-# Record what is live (handy for audits and rollbacks).
-printf '%s\n' "$target_rev" > "$BUILD_DIR/DEPLOYED_REV"
-
-log "=== deployed $short_rev in $(( $(date +%s) - started ))s ==="
