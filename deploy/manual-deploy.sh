@@ -33,11 +33,13 @@
 #   fnm install 26 && fnm default 26
 #
 # Remote mode needs: SSH access as a user that can write to the web root on
-# the server, and rsync installed on BOTH machines.
+# the server, and rsync installed on BOTH machines. With the README's setup only
+# `git` owns the web root and it accepts Git commands only, so run `local` mode
+# on the server as `git` instead (sudo -u git -H bash -c '...').
 # =============================================================================
 set -Eeuo pipefail
 
-usage() { sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 log()   { printf '[manual-deploy] %s\n' "$*"; }
 die()   { log "ERROR: $*"; exit 1; }
 

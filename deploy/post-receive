@@ -2,10 +2,11 @@
 # =============================================================================
 # post-receive — build & deploy the docs site when `main` is pushed.
 #
-# Install it in the bare repo on the production (Caddy) server:
-#   ~/repos/cookies.git/hooks/post-receive   (chmod +x)
-# Forgejo's SSH push mirror pushes `main` there, and this hook builds the site and
-# syncs it into /var/www/cookies. It also works as a Gitea/Forgejo repository hook if
+# Install it in the bare repo on the production (Caddy) server, owned by the
+# dedicated `git` user (Forgejo's SSH push mirror always connects as `git`):
+#   /home/git/repos/cookies.git/hooks/post-receive   (owner git, mode 755)
+# Forgejo's push mirror pushes every branch there; this hook builds `main` and
+# syncs it into /var/www/cookies. See README.md, "1. Set up the production server". It also works as a Gitea/Forgejo repository hook if
 # it ever runs natively on the same host as Caddy.
 #
 # Behaviour
@@ -39,11 +40,11 @@ set -Eeuo pipefail
 DEPLOY_BRANCH="${DEPLOY_BRANCH:-main}"
 
 # Scratch area for builds (checkout, node_modules, npm cache, log, lock).
-# Must be writable by the user the hook runs as: the SSH user that owns the
-# bare repo (your login user on the production server).
+# Must be writable by the user the hook runs as: `git`, which owns the bare
+# repo (so the default is /home/git/.cache/cookies-build).
 BUILD_DIR="${BUILD_DIR:-${HOME:-/nonexistent}/.cache/cookies-build}"
 
-# Caddy's web root on the HOST. Must be writable by the hook user. Caddy runs
+# Caddy's web root on the HOST. Must be writable by the hook user (`git`). Caddy runs
 # in Docker, so this directory must be mounted into the Caddy container (the
 # deploy/Caddyfile expects it at the same path, /var/www/cookies).
 WEB_ROOT="${WEB_ROOT:-/var/www/cookies}"
@@ -55,14 +56,14 @@ export SITE_URL="${SITE_URL:-https://cookies.hyperlk.com}"
 LOG_FILE="${LOG_FILE:-$BUILD_DIR/deploy.log}"
 
 # Node.js via fnm (Fast Node Manager).
-# Node is NOT taken from apt/brew/system packages. Install fnm once as the hook
-# user (your login user on the production server) and add Node 26:
-#   curl -fsSL https://fnm.vercel.app/install | bash
-#   fnm install 26 && fnm default 26
+# Node is NOT taken from apt/brew/system packages. Install fnm once for the
+# hook user `git` and add Node 26 (run as your admin user):
+#   sudo -u git -H bash -c 'curl -fsSL https://fnm.vercel.app/install | bash -s -- --skip-shell'
+#   sudo -u git -H bash -c 'export PATH="$HOME/.local/share/fnm:$PATH"; fnm install 26 && fnm default 26'
 # The hook loads fnm from FNM_PATH, then runs `fnm use` inside the checkout, so
 # the version pinned in the repo's .node-version is what builds the site.
 # If the hook user's HOME is not set correctly, use an absolute path here,
-# e.g. FNM_PATH=/home/you/.local/share/fnm
+# e.g. FNM_PATH=/home/git/.local/share/fnm
 FNM_PATH="${FNM_PATH:-${HOME:-/nonexistent}/.local/share/fnm}"
 
 # Base PATH for the hook (git, rsync, flock). Git hooks run with a minimal,
@@ -85,8 +86,7 @@ load_fnm() {
   export FNM_DIR="${FNM_DIR:-$FNM_PATH}"
   [[ -d "$FNM_PATH" ]] && export PATH="$FNM_PATH:$PATH"
   if ! command -v fnm >/dev/null; then
-    log "ERROR: fnm not found in $FNM_PATH or PATH. Install it as $(id -un):"
-    log "       curl -fsSL https://fnm.vercel.app/install | bash && fnm install 26 && fnm default 26"
+    log "ERROR: fnm not found in $FNM_PATH or PATH. Install it for $(id -un) (see README step 1.3)."
     return 1
   fi
   set +u # fnm's generated shell code is not written for `set -u`
@@ -96,6 +96,16 @@ load_fnm() {
 
 # The hook runs inside the bare repository (cwd = repo, GIT_DIR usually set).
 REPO_DIR="$(cd "${GIT_DIR:-.}" && pwd -P)"
+
+# Log every push, including ones that don't deploy, so an empty log always
+# means no push reached this repo.
+mkdir -p "$BUILD_DIR"
+if ! touch "$LOG_FILE" 2>/dev/null; then LOG_FILE=/dev/null; fi
+
+# Everything from here on goes to the pusher's terminal AND the log file.
+exec > >(tee -a "$LOG_FILE") 2>&1
+
+log "--- $(date -Is) push received by $(id -un) in $REPO_DIR"
 
 # Collect the commit to deploy. If several updates for main arrive in one push
 # (unusual), the last one wins.
@@ -112,18 +122,15 @@ while read -r _oldrev newrev refname; do
   target_rev="$newrev"
 done
 
-[[ -z "$target_rev" ]] && exit 0
+if [[ -z "$target_rev" ]]; then
+  log "No change to $DEPLOY_BRANCH in this push — nothing to deploy."
+  exit 0
+fi
 
 # Git exports these to hooks; they would redirect the clone/build below to the
 # bare repo. Clear them so every git command acts on the build checkout.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY \
       GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE
-
-mkdir -p "$BUILD_DIR"
-if ! touch "$LOG_FILE" 2>/dev/null; then LOG_FILE=/dev/null; fi
-
-# Everything from here on goes to the pusher's terminal AND the log file.
-exec > >(tee -a "$LOG_FILE") 2>&1
 
 phase="build"
 trap 'rc=$?; if [[ $phase == build ]]; then log "DEPLOY FAILED (exit $rc) — live site NOT changed. Log: $LOG_FILE"; else log "DEPLOY FAILED during sync (exit $rc) — re-run the deploy. Log: $LOG_FILE"; fi' ERR
