@@ -1,0 +1,134 @@
+---
+// Docs changelog, generated from git history on every build.
+// Lists only changes to pages in src/content/docs (see
+// src/lib/changelog/git-changelog.mjs and the README section "Changelog").
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { getCollection } from 'astro:content';
+import { getDocsChangelog } from '../lib/changelog/git-changelog.mjs';
+
+// Settings for this page.
+const TITLE = 'Changelog';
+const DESCRIPTION = 'What changed in these docs, newest first.';
+const LIMIT = 200; // most entries to show; set to 0 for all of them
+const DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+
+const { entries, shallow, error } = getDocsChangelog({ limit: LIMIT || undefined });
+if (shallow) {
+  console.warn('[changelog] This is a shallow git clone, so the changelog only shows recent history.');
+}
+
+// Map file paths to the pages that exist now (title + link).
+const pages = new Map();
+for (const doc of await getCollection('docs')) {
+  if (!doc.filePath) continue;
+  const href = doc.id === 'index' ? '/' : `/${doc.id}/`;
+  pages.set(doc.filePath.replace(/^\.\//, ''), { title: doc.data.title, href });
+}
+
+const nameFromPath = (path) =>
+  path
+    .replace(/^src\/content\/docs\//, '')
+    .replace(/\.(md|mdx|mdoc)$/, '')
+    .replace(/(^|\/)index$/, '$1')
+    .replace(/\/$/, '') || 'Home';
+
+const LABELS = { added: 'Added', updated: 'Updated', removed: 'Removed' };
+
+// Group by day, keeping newest first.
+const days = [];
+for (const entry of entries) {
+  const day = DATE_FORMAT.format(entry.date);
+  if (days.at(-1)?.day !== day) days.push({ day, iso: entry.date.toISOString().slice(0, 10), items: [] });
+  const groups = { added: [], updated: [], removed: [] };
+  for (const change of entry.changes) {
+    const page = change.status !== 'removed' ? pages.get(change.path) : undefined;
+    groups[change.status].push(page ?? { title: nameFromPath(change.path) });
+  }
+  days.at(-1).items.push({ ...entry, groups });
+}
+---
+
+<StarlightPage frontmatter={{ title: TITLE, description: DESCRIPTION, tableOfContents: false }}>
+  {error && <p>{error}</p>}
+  {!error && days.length === 0 && <p>No documentation changes yet.</p>}
+  {
+    days.map(({ day, iso, items }) => (
+      <section class="changelog-day">
+        <h2 id={`changes-${iso}`}>{day}</h2>
+        <ul class="changelog-entries">
+          {items.map((item) => (
+            <li>
+              <p class="changelog-title">
+                {item.title} <code class="changelog-hash">{item.hash.slice(0, 7)}</code>
+              </p>
+              <ul class="changelog-pages">
+                {Object.entries(item.groups).map(([status, list]) =>
+                  list.length ? (
+                    <li>
+                      <span class={`changelog-badge changelog-${status}`}>{LABELS[status]}</span>{' '}
+                      {list.map((page, i) => (
+                        <>
+                          {i > 0 && ', '}
+                          {page.href ? <a href={page.href}>{page.title}</a> : <span>{page.title}</span>}
+                        </>
+                      ))}
+                    </li>
+                  ) : null,
+                )}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))
+  }
+</StarlightPage>
+
+<style>
+  .changelog-entries,
+  .changelog-pages {
+    list-style: none;
+    padding-inline-start: 0;
+  }
+  .changelog-entries > li + li {
+    margin-top: 1rem;
+  }
+  .changelog-title {
+    font-weight: 600;
+    color: var(--sl-color-white);
+    margin-bottom: 0.25rem;
+  }
+  .changelog-hash {
+    font-weight: 400;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .changelog-pages {
+    margin-top: 0;
+  }
+  .changelog-pages li {
+    margin-top: 0.25rem;
+  }
+  .changelog-badge {
+    display: inline-block;
+    min-width: 4.75rem;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .changelog-added {
+    color: var(--sl-color-green);
+  }
+  .changelog-updated {
+    color: var(--sl-color-blue);
+  }
+  .changelog-removed {
+    color: var(--sl-color-red);
+  }
+</style>

@@ -10,7 +10,7 @@ import { siteVersionBadge } from './src/lib/site-version/vite-plugin.mjs';
 const siteVersion = {
   enabled: true,
   label: 'v0.1.0',
-  // link: '/changelog/',
+  link: '/changelog/',
 };
 
 // Set SITE_URL at build time (e.g. in the post-receive hook) to get correct
@@ -66,6 +66,8 @@ export default defineConfig({
             { autogenerate: { directory: 'operations' } },
           ],
         },
+        // Generated from git history (src/pages/changelog.astro).
+        { label: 'Changelog', link: '/changelog/' },
       ],
     }),
   ],
