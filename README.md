@@ -12,7 +12,7 @@ theme.
 
 Contents: [deployment](#how-deployment-works) comes first, followed by
 [installation and local development](#installation-and-local-development),
-[footer](#footer), [version badge](#version-badge), [changelog](#changelog), [Environments](#environments-reader-specific-values-in-code-blocks) and the
+[footer](#footer), [version badge](#version-badge), [changelog](#changelog), [videos](#videos), [Environments](#environments-reader-specific-values-in-code-blocks) and the
 [repository layout](#repository-layout).
 
 ## How deployment works
@@ -898,6 +898,60 @@ The page needs the full Git history. The deploy hook and normal clones have it. 
 clone (`git clone --depth ...`), the build prints a warning and the page only shows the recent
 history. Run `git fetch --unshallow` to fix that.
 
+## Videos
+
+Embed a video with the same syntax as an image. Put the file in `public/` and write:
+
+```md
+![Training video](/Training1.mp4)
+```
+
+The page shows a video player with play, volume and full-screen controls. It's as wide as the
+video, and shrinks to fit narrow screens. Files in `public/` are served from the site root, so
+`public/Training1.mp4` is `/Training1.mp4`, the same as images.
+
+- **Alt text** (`Training video`) is read out by screen readers. It's also the text of a
+  download link that browsers without video support show instead of the player.
+- **A title** in quotes after the path becomes a tooltip: `![Training video](/Training1.mp4 "Week 1")`.
+- **File types:** `.mp4`, `.m4v`, `.webm`, `.ogv` and `.mov`. Any other path stays an image.
+- **File names:** avoid spaces. If a name has one, write it as `%20`, as with images:
+  `![Training](/training%201.mp4)`.
+- **Subfolders** work too: `public/videos/safety.mp4` is `/videos/safety.mp4`.
+- **Full URLs** work too, for a video hosted elsewhere: `![Demo](https://media.example.com/demo.mp4)`.
+
+This works in `.md` and `.mdx` pages. For more control (autoplay, looping, a preview image),
+write the HTML yourself. That works in both file types too:
+
+```html
+<video controls muted loop playsinline poster="/videos/safety-poster.jpg" style="max-width:100%">
+  <source src="/videos/safety.mp4" type="video/mp4" />
+</video>
+```
+
+**Use MP4 (H.264 video, AAC audio).** It plays in every browser. Some `.mov` files from phones
+use other codecs that Chrome and Firefox can't play. To convert and shrink a video with
+[ffmpeg](https://ffmpeg.org):
+
+```bash
+ffmpeg -i input.mov -c:v libx264 -crf 26 -preset slow -c:a aac -b:a 128k -movflags +faststart public/Training1.mp4
+```
+
+- `-c:v libx264`: encode the video as H.264.
+- `-crf 26`: quality. Lower numbers mean better quality and bigger files (18 to 28 is typical).
+- `-preset slow`: take longer to compress, for a smaller file.
+- `-c:a aac -b:a 128k`: AAC audio at 128 kbit/s.
+- `-movflags +faststart`: put the index at the start of the file, so playback starts before
+  the whole file has downloaded.
+
+**Keep videos small.** Every file in `public/` is stored in Git forever, even after you delete
+it, and every clone and deploy downloads it. A few short clips are fine. For long or many
+videos, host them outside the repo, for example in their own folder on the production server
+that Caddy serves, and link them with a full URL.
+
+How it works: `src/lib/markdown/video-plugin.mjs` is a plugin for Sätteri, Astro's Markdown
+processor. It turns each image whose path ends in a video extension into a `<video>` element.
+It's registered in `astro.config.mjs` under `markdown.processor`.
+
 ## Environments: reader-specific values in code blocks
 
 Any Markdown page, including a plain `.md` file, can show an **Environments** bar where readers
@@ -961,6 +1015,7 @@ Implementation:
 │   ├── lib/env-vars/             # Environments: Expressive Code plugin, client script, token syntax
 │   ├── lib/site-version/         # Version badge: Vite plugin
 │   ├── lib/changelog/            # Changelog: reads docs changes from git history
+│   ├── lib/markdown/             # Markdown plugin: ![alt](/clip.mp4) embeds a video
 │   ├── pages/changelog.astro     # Changelog page (/changelog/)
 │   ├── content.config.ts         # docs collection: Lucode schema extension + envVars
 │   └── content/docs/

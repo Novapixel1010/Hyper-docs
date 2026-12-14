@@ -4,6 +4,8 @@ import starlight from '@astrojs/starlight';
 import lucode from 'lucode-starlight';
 import { pluginEnvVars } from './src/lib/env-vars/expressive-code-plugin.mjs';
 import { siteVersionBadge } from './src/lib/site-version/vite-plugin.mjs';
+import { satteri } from '@astrojs/markdown-satteri';
+import { videoPlugin } from './src/lib/markdown/video-plugin.mjs';
 
 // Version badge shown next to the site title in the header.
 // Set `enabled: false` to hide it. `link` is optional (e.g. a changelog page).
@@ -20,6 +22,11 @@ const site = process.env.SITE_URL ?? 'https://cookies.hyperlk.com';
 // https://astro.build/config
 export default defineConfig({
   site,
+  markdown: {
+    // Astro's default Markdown processor (Sätteri), plus our plugin that makes
+    // `![alt](/clip.mp4)` embed a video player (see README "Videos").
+    processor: satteri({ hastPlugins: [videoPlugin()] }),
+  },
   vite: {
     plugins: [siteVersionBadge(siteVersion)],
   },
