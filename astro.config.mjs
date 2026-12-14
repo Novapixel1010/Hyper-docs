@@ -4,13 +4,28 @@ import starlight from '@astrojs/starlight';
 import lucode from 'lucode-starlight';
 import { pluginEnvVars } from './src/lib/env-vars/expressive-code-plugin.mjs';
 import { siteVersionBadge } from './src/lib/site-version/vite-plugin.mjs';
+import { satteri } from '@astrojs/markdown-satteri';
+import { videoPlugin } from './src/lib/markdown/video-plugin.mjs';
+import { docsChangelog } from './src/lib/changelog/integration.mjs';
+
+// ---------------------------------------------------------------------------
+// Optional features. Each one can be switched off on its own.
+// ---------------------------------------------------------------------------
+
+// Changelog page (/changelog/), generated from the git history of
+// src/content/docs. `enabled: false` removes the page and its sidebar link.
+const changelog = {
+  enabled: true,
+};
 
 // Version badge shown next to the site title in the header.
-// Set `enabled: false` to hide it. `link` is optional (e.g. a changelog page).
+// `enabled: false` removes it; the header is then exactly the theme's own.
+// `link` is optional: it makes the badge a link. By default it points to the
+// changelog when that's enabled.
 const siteVersion = {
   enabled: true,
   label: 'v0.1.0',
-  // link: '/changelog/',
+  link: changelog.enabled ? '/changelog/' : undefined,
 };
 
 // Set SITE_URL at build time (e.g. in the post-receive hook) to get correct
@@ -20,10 +35,16 @@ const site = process.env.SITE_URL ?? 'https://cookies.hyperlk.com';
 // https://astro.build/config
 export default defineConfig({
   site,
+  markdown: {
+    // Astro's default Markdown processor (Sätteri), plus our plugin that makes
+    // `![alt](/clip.mp4)` embed a video player (see README "Videos").
+    processor: satteri({ hastPlugins: [videoPlugin()] }),
+  },
   vite: {
     plugins: [siteVersionBadge(siteVersion)],
   },
   integrations: [
+    docsChangelog(changelog),
     starlight({
       title: 'Hyper Docs',
       description: 'Project documentation, built with Astro Starlight and the Lucode theme.',
@@ -66,6 +87,8 @@ export default defineConfig({
             { autogenerate: { directory: 'operations' } },
           ],
         },
+        // Shown only when the changelog is enabled (see the top of this file).
+        ...(changelog.enabled ? [{ label: 'Changelog', link: '/changelog/' }] : []),
       ],
     }),
   ],

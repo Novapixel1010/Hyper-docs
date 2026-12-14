@@ -12,7 +12,7 @@ theme.
 
 Contents: [deployment](#how-deployment-works) comes first, followed by
 [installation and local development](#installation-and-local-development),
-[footer](#footer), [version badge](#version-badge), [Environments](#environments-reader-specific-values-in-code-blocks) and the
+[footer](#footer), [version badge](#version-badge), [changelog](#changelog), [videos](#videos), [Environments](#environments-reader-specific-values-in-code-blocks) and the
 [repository layout](#repository-layout).
 
 ## How deployment works
@@ -840,22 +840,135 @@ lucode({
 ## Version badge
 
 A small version label (for example `v0.1.0`) can appear next to the site title in the header.
-Neither Starlight nor lucode-starlight has this option, so this repo adds it. Configure it at
-the top of `astro.config.mjs`:
+Neither Starlight nor lucode-starlight has this option, so this repo adds it. It's **optional**:
+configure it, or switch it off, in the "Optional features" block at the top of
+`astro.config.mjs`:
 
 ```js
 const siteVersion = {
-  enabled: true,          // false hides the badge; the header is then exactly the theme's
+  enabled: true,          // false removes the badge completely
   label: 'v0.1.0',        // the text shown; update it when you release
-  // link: '/changelog/', // optional: makes the badge a link, e.g. to release notes
+  link: changelog.enabled ? '/changelog/' : undefined,   // optional: makes the badge a link
 };
 ```
+
+**To turn it off**, set `enabled: false`. The badge is removed, and the header is exactly the
+theme's own: nothing of this feature is left in the page. Leaving `label` empty (`''`) does the
+same.
+
+`link` points the badge to the [changelog](#changelog) while that is enabled, and the badge is
+plain text when it isn't. Set any other URL, or `undefined` for no link.
 
 How it works: lucode-starlight's header imports its site title directly, so Starlight's
 `components.SiteTitle` override can't replace it. `src/lib/site-version/vite-plugin.mjs`
 redirects that one import to `src/components/SiteTitle.astro`, which renders the theme's own
 site title followed by the badge. When `enabled` is `false`, nothing is redirected. If a future
 theme update renames that file, the badge silently disappears and the site still builds.
+
+## Changelog
+
+The site has an optional **Changelog** page (`/changelog/`, linked from the sidebar and the version badge)
+that lists what changed in the docs, newest first. It is generated from Git history on every
+build, so there is nothing to write or update by hand.
+
+**What counts as a change:** only commits that change pages in `src/content/docs/` (`.md`,
+`.mdx`, `.mdoc`). Changes to `astro.config.mjs`, components, styles, images or deploy scripts
+never appear. A pull request that changes both shows only its page changes.
+
+**One entry per merged pull request.** The page reads the history of the branch being built
+with `git log --first-parent`, so the small commits inside a pull request don't appear one by
+one. Each entry shows:
+
+- the date it was merged, as a heading for all entries from that day
+- the pull request's title, and the short commit ID for audits
+- which pages were **added**, **updated** or **removed**, linked to the current pages
+
+Each site branch (see [One repository, several sites](#one-repository-several-sites)) gets
+its own changelog, because each branch has its own history.
+
+**Control an entry from the merge message.** When you merge in Forgejo, you can add a line
+to the merge commit message:
+
+| Line in the merge message | Effect |
+| --- | --- |
+| *(nothing)* | The entry uses the pull request title. |
+| `Changelog: Clearer steps for installing Node` | The entry uses this text instead. |
+| `Changelog: skip` | The change is left out, for example for typo fixes. |
+
+The same lines work in a commit you push straight to the branch.
+
+**To turn it off**, set `enabled: false` in the "Optional features" block at the top of
+`astro.config.mjs`:
+
+```js
+const changelog = {
+  enabled: false,
+};
+```
+
+The page isn't built, Git isn't read, and the sidebar link and the version badge's link go
+away with it.
+
+**Page settings** are at the top of `src/lib/changelog/ChangelogPage.astro`: the page title and
+description, `LIMIT` (the most entries to show; `0` shows all) and the date format.
+
+The page needs the full Git history. The deploy hook and normal clones have it. In a shallow
+clone (`git clone --depth ...`), the build prints a warning and the page only shows the recent
+history. Run `git fetch --unshallow` to fix that.
+
+## Videos
+
+Embed a video with the same syntax as an image. Put the file in `public/` and write:
+
+```md
+![Training video](/Training1.mp4)
+```
+
+The page shows a video player with play, volume and full-screen controls. It's as wide as the
+video, and shrinks to fit narrow screens. Files in `public/` are served from the site root, so
+`public/Training1.mp4` is `/Training1.mp4`, the same as images.
+
+- **Alt text** (`Training video`) is read out by screen readers. It's also the text of a
+  download link that browsers without video support show instead of the player.
+- **A title** in quotes after the path becomes a tooltip: `![Training video](/Training1.mp4 "Week 1")`.
+- **File types:** `.mp4`, `.m4v`, `.webm`, `.ogv` and `.mov`. Any other path stays an image.
+- **File names:** avoid spaces. If a name has one, write it as `%20`, as with images:
+  `![Training](/training%201.mp4)`.
+- **Subfolders** work too: `public/videos/safety.mp4` is `/videos/safety.mp4`.
+- **Full URLs** work too, for a video hosted elsewhere: `![Demo](https://media.example.com/demo.mp4)`.
+
+This works in `.md` and `.mdx` pages. For more control (autoplay, looping, a preview image),
+write the HTML yourself. That works in both file types too:
+
+```html
+<video controls muted loop playsinline poster="/videos/safety-poster.jpg" style="max-width:100%">
+  <source src="/videos/safety.mp4" type="video/mp4" />
+</video>
+```
+
+**Use MP4 (H.264 video, AAC audio).** It plays in every browser. Some `.mov` files from phones
+use other codecs that Chrome and Firefox can't play. To convert and shrink a video with
+[ffmpeg](https://ffmpeg.org):
+
+```bash
+ffmpeg -i input.mov -c:v libx264 -crf 26 -preset slow -c:a aac -b:a 128k -movflags +faststart public/Training1.mp4
+```
+
+- `-c:v libx264`: encode the video as H.264.
+- `-crf 26`: quality. Lower numbers mean better quality and bigger files (18 to 28 is typical).
+- `-preset slow`: take longer to compress, for a smaller file.
+- `-c:a aac -b:a 128k`: AAC audio at 128 kbit/s.
+- `-movflags +faststart`: put the index at the start of the file, so playback starts before
+  the whole file has downloaded.
+
+**Keep videos small.** Every file in `public/` is stored in Git forever, even after you delete
+it, and every clone and deploy downloads it. A few short clips are fine. For long or many
+videos, host them outside the repo, for example in their own folder on the production server
+that Caddy serves, and link them with a full URL.
+
+How it works: `src/lib/markdown/video-plugin.mjs` is a plugin for Sätteri, Astro's Markdown
+processor. It turns each image whose path ends in a video extension into a `<video>` element.
+It's registered in `astro.config.mjs` under `markdown.processor`.
 
 ## Environments: reader-specific values in code blocks
 
@@ -919,6 +1032,8 @@ Implementation:
 │   ├── components/               # MarkdownContent override + Environments bar, SiteTitle + version badge
 │   ├── lib/env-vars/             # Environments: Expressive Code plugin, client script, token syntax
 │   ├── lib/site-version/         # Version badge: Vite plugin
+│   ├── lib/changelog/            # Changelog: page, git history reader, on/off integration
+│   ├── lib/markdown/             # Markdown plugin: ![alt](/clip.mp4) embeds a video
 │   ├── content.config.ts         # docs collection: Lucode schema extension + envVars
 │   └── content/docs/
 │       ├── index.mdx             # landing page (splash)
@@ -927,7 +1042,7 @@ Implementation:
 │       ├── guides/docker-compose-example.md        # Environments example (plain .md)
 │       └── operations/deployment-and-auditing.mdx   # mirrors the ops guide below
 └── deploy/
-    ├── post-receive              # hook for the production bare repo: build + deploy on push to main
+    ├── post-receive              # hook for the production bare repo: build + deploy the branches in DEPLOY_TARGETS
     ├── manual-deploy.sh          # manual / fallback deploy (on the VPS or over SSH)
     └── Caddyfile                 # Caddy site block for cookies.hyperlk.com + error_handling snippet
 ```
