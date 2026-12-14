@@ -840,16 +840,24 @@ lucode({
 ## Version badge
 
 A small version label (for example `v0.1.0`) can appear next to the site title in the header.
-Neither Starlight nor lucode-starlight has this option, so this repo adds it. Configure it at
-the top of `astro.config.mjs`:
+Neither Starlight nor lucode-starlight has this option, so this repo adds it. It's **optional**:
+configure it, or switch it off, in the "Optional features" block at the top of
+`astro.config.mjs`:
 
 ```js
 const siteVersion = {
-  enabled: true,          // false hides the badge; the header is then exactly the theme's
+  enabled: true,          // false removes the badge completely
   label: 'v0.1.0',        // the text shown; update it when you release
-  link: '/changelog/',    // optional: makes the badge a link (here to the changelog)
+  link: changelog.enabled ? '/changelog/' : undefined,   // optional: makes the badge a link
 };
 ```
+
+**To turn it off**, set `enabled: false`. The badge is removed, and the header is exactly the
+theme's own: nothing of this feature is left in the page. Leaving `label` empty (`''`) does the
+same.
+
+`link` points the badge to the [changelog](#changelog) while that is enabled, and the badge is
+plain text when it isn't. Set any other URL, or `undefined` for no link.
 
 How it works: lucode-starlight's header imports its site title directly, so Starlight's
 `components.SiteTitle` override can't replace it. `src/lib/site-version/vite-plugin.mjs`
@@ -859,7 +867,7 @@ theme update renames that file, the badge silently disappears and the site still
 
 ## Changelog
 
-The site has a **Changelog** page (`/changelog/`, linked from the sidebar and the version badge)
+The site has an optional **Changelog** page (`/changelog/`, linked from the sidebar and the version badge)
 that lists what changed in the docs, newest first. It is generated from Git history on every
 build, so there is nothing to write or update by hand.
 
@@ -889,10 +897,20 @@ to the merge commit message:
 
 The same lines work in a commit you push straight to the branch.
 
-**Settings** are at the top of `src/pages/changelog.astro`: the page title and description,
-`LIMIT` (the most entries to show; `0` shows all) and the date format. To hide the page, delete
-that file and remove the `Changelog` link from the sidebar in `astro.config.mjs` and the
-badge's `link`.
+**To turn it off**, set `enabled: false` in the "Optional features" block at the top of
+`astro.config.mjs`:
+
+```js
+const changelog = {
+  enabled: false,
+};
+```
+
+The page isn't built, Git isn't read, and the sidebar link and the version badge's link go
+away with it.
+
+**Page settings** are at the top of `src/lib/changelog/ChangelogPage.astro`: the page title and
+description, `LIMIT` (the most entries to show; `0` shows all) and the date format.
 
 The page needs the full Git history. The deploy hook and normal clones have it. In a shallow
 clone (`git clone --depth ...`), the build prints a warning and the page only shows the recent
@@ -1014,9 +1032,8 @@ Implementation:
 │   ├── components/               # MarkdownContent override + Environments bar, SiteTitle + version badge
 │   ├── lib/env-vars/             # Environments: Expressive Code plugin, client script, token syntax
 │   ├── lib/site-version/         # Version badge: Vite plugin
-│   ├── lib/changelog/            # Changelog: reads docs changes from git history
+│   ├── lib/changelog/            # Changelog: page, git history reader, on/off integration
 │   ├── lib/markdown/             # Markdown plugin: ![alt](/clip.mp4) embeds a video
-│   ├── pages/changelog.astro     # Changelog page (/changelog/)
 │   ├── content.config.ts         # docs collection: Lucode schema extension + envVars
 │   └── content/docs/
 │       ├── index.mdx             # landing page (splash)

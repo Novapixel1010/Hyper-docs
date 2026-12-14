@@ -1,10 +1,11 @@
 ---
-// Docs changelog, generated from git history on every build.
+// Docs changelog page, generated from git history on every build. Added at
+// /changelog/ by the integration in ./integration.mjs when it is enabled.
 // Lists only changes to pages in src/content/docs (see
 // src/lib/changelog/git-changelog.mjs and the README section "Changelog").
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { getCollection } from 'astro:content';
-import { getDocsChangelog } from '../lib/changelog/git-changelog.mjs';
+import { getDocsChangelog } from './git-changelog.mjs';
 
 // Settings for this page.
 const TITLE = 'Changelog';
